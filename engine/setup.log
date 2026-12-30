@@ -1,4 +1,0 @@
-[step 1] fetching Android SDK command-line tools
-[download] https://dl.google.com/android/repository/commandlinetools-win-17093898_latest.zip (attempt 1)
-[download] attempt 1 failed: An object at the specified path C:\Users\THISPC~1 does not exist.
-[error] An object at the specified path C:\Users\THISPC~1 does not exist.

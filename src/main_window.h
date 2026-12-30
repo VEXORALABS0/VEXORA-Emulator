@@ -2,6 +2,12 @@
 #pragma once
 #include "common.h"
 
+// MinGW's winuser.h defines IsMaximized as a macro alias of IsZoomed; clear it so
+// vx::IsMaximized is a real function in every translation unit.
+#ifdef IsMaximized
+#undef IsMaximized
+#endif
+
 namespace vx {
 
 class App;

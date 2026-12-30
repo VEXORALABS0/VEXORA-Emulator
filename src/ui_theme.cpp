@@ -29,13 +29,6 @@ ImU32 Lighten(ImU32 c, int delta) {
   return IM_COL32(r, g, b, (c >> IM_COL32_A_SHIFT) & 0xFF);
 }
 
-void Poly(ImDrawList* dl, const ImVec2* pts, int n, ImU32 col, float thick, bool closed, bool filled) {
-  if (filled) {
-    dl->AddConvexPolyFilled(pts, n, col);
-  } else {
-    dl->AddPolyline(pts, n, col, closed ? ImDrawFlags_Closed : 0, thick);
-  }
-}
 }  // namespace
 
 ImVec4 ToVec4(ImU32 color, float alpha) {
@@ -114,7 +107,6 @@ void ApplyStyle() {
   c[ImGuiCol_TextSelectedBg] = ToVec4(kBlueSoft);
   c[ImGuiCol_NavHighlight] = ToVec4(kOrange);
   c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.02f, 0.025f, 0.035f, 0.72f);
-  c[ImGuiCol_TooltipBg] = ToVec4(kPanelAlt);
 }
 
 void LoadFonts(float scale) {
@@ -390,7 +382,7 @@ bool AccentButton(const char* label, ImVec2 size, ImU32 accent, bool enabled) {
   if (!enabled) ImGui::BeginDisabled();
   bool clicked = ImGui::Button(label, size);
   if (!enabled) ImGui::EndDisabled();
-  if (ImFont* f = FontBold()) ImGui::PopFont();
+  if (FontBold()) ImGui::PopFont();
   ImGui::PopStyleVar();
   ImGui::PopStyleColor(4);
   return clicked && enabled;

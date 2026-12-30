@@ -92,14 +92,26 @@ function Invoke-Tool {
         throw "Required tool not found: $Exe"
     }
 
+    # Windows PowerShell 5.1 leaves semicolons/comma args unquoted for .bat/cmd
+    # execution, and cmd splits them into separate arguments. Wrap them in literal
+    # double quotes so sdkmanager/avdmanager receive one token (e.g. system-images;...).
+    $callArgs = @()
+    foreach ($arg in $Arguments) {
+        if ($arg -match '[;,]') {
+            $callArgs += ('"' + $arg + '"')
+        } else {
+            $callArgs += $arg
+        }
+    }
+
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     $exitCode = 1
     try {
         if ($null -ne $StdinText -and $StdinText.Length -gt 0) {
-            $StdinText | & $Exe @Arguments
+            $StdinText | & $Exe @callArgs
         } else {
-            & $Exe @Arguments
+            & $Exe @callArgs
         }
         $exitCode = $LASTEXITCODE
     } finally {

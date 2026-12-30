@@ -1,0 +1,60 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure Dear ImGui v1.91.9b
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'third_party/imgui/imgui.cpp')) {
+            Write-Host 'Fetching Dear ImGui v1.91.9b'
+            Invoke-WebRequest -Uri 'https://github.com/ocornut/imgui/archive/refs/tags/v1.91.9b.zip' -OutFile "$env:RUNNER_TEMP\imgui.zip"
+            Expand-Archive -Path "$env:RUNNER_TEMP\imgui.zip" -DestinationPath "$env:RUNNER_TEMP\imgui_extract" -Force
+            New-Item -ItemType Directory -Force -Path 'third_party/imgui' | Out-Null
+            Copy-Item -Recurse -Force "$env:RUNNER_TEMP\imgui_extract\imgui-1.91.9b\*" 'third_party/imgui'
+          }
+
+      - name: Configure (CMake, MSVC x64)
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build Release
+        run: cmake --build build --config Release --parallel
+
+      - name: Verify binary
+        shell: pwsh
+        run: |
+          $exe = 'build\Release\Vexora.exe'
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          $item = Get-Item $exe
+          Write-Host ("Vexora.exe size: {0:N0} bytes" -f $item.Length)
+
+      - name: Stage package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item 'build\Release\Vexora.exe' 'dist\Vexora.exe' -Force
+          Copy-Item 'setup_engine.ps1' 'dist\setup_engine.ps1' -Force
+          Copy-Item 'README.md' 'dist\README.md' -Force
+          Copy-Item 'profiles' 'dist\profiles' -Recurse -Force
+          New-Item -ItemType Directory -Force -Path 'dist\screenshots' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'dist\logs' | Out-Null
+          Compress-Archive -Path 'dist\*' -DestinationPath 'Vexora-Windows-x64.zip' -Force
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vexora-Windows-x64
+          path: Vexora-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30

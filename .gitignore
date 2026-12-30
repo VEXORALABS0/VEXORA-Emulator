@@ -1,0 +1,28 @@
+# Build output
+build/
+build-*/
+dist/
+out/
+*.zip
+
+# Downloaded engine + vendored dependencies (restored by setup_engine.ps1)
+engine/
+third_party/imgui/
+
+# Runtime artifacts
+logs/*
+!logs/.gitkeep
+screenshots/*
+!screenshots/.gitkeep
+config.json
+*.log
+
+# IDE / local
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
