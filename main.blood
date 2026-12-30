@@ -1,6 +1,0 @@
-namespace vexora
-
-pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("VEXORA Emulator (Blood rewrite)\n")?
-    0
-}

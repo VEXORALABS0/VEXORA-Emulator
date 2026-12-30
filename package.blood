@@ -1,6 +1,0 @@
-Package {
-    name: "vexora"
-    version: "1.0.0"
-    entry: "vexora.main"
-    caps: [.Fs, .Env, .Stdio, .Process, .Clock, .Random]
-}
