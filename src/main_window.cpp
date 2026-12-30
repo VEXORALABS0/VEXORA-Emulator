@@ -6,6 +6,7 @@
 #include <chrono>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <shellapi.h>
 #include <windowsx.h>
 
 #ifdef IsMaximized
@@ -90,6 +91,19 @@ void CleanupDeviceD3D() {
   }
 }
 
+bool HasApkExtension(const std::wstring& path) {
+  if (path.size() < 4) return false;
+  const size_t slash = path.find_last_of(L"\\/");
+  const size_t dot = path.find_last_of(L'.');
+  if (dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash)) return false;
+  if (path.size() - dot != 4) return false;
+  auto lower = [](wchar_t c) {
+    return (c >= L'A' && c <= L'Z') ? static_cast<wchar_t>(c - L'A' + L'a') : c;
+  };
+  return lower(path[dot]) == L'.' && lower(path[dot + 1]) == L'a' && lower(path[dot + 2]) == L'p' &&
+         lower(path[dot + 3]) == L'k';
+}
+
 LRESULT CALLBACK VexoraWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   // Raw input must be consumed before DefWindowProc (it handles buffer cleanup).
   if (msg == WM_INPUT) {
@@ -97,6 +111,43 @@ LRESULT CALLBACK VexoraWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
       g_app->km.HandleRawInput(reinterpret_cast<HRAWINPUT>(lParam));
     }
     return DefWindowProcW(hwnd, msg, wParam, lParam);
+  }
+
+  // Drag-and-drop APK install (first dropped file).
+  if (msg == WM_DROPFILES) {
+    HDROP hdrop = reinterpret_cast<HDROP>(wParam);
+    if (hdrop) {
+      const UINT count = DragQueryFileW(hdrop, 0xFFFFFFFFu, nullptr, 0);
+      if (count > 0) {
+        const UINT len = DragQueryFileW(hdrop, 0, nullptr, 0);
+        if (len > 0) {
+          std::wstring path(len + 1, L'\0');
+          const UINT copied = DragQueryFileW(hdrop, 0, path.data(), len + 1);
+          path.resize(copied);
+          if (copied > 0) {
+            if (HasApkExtension(path)) {
+              if (g_app) g_app->InstallApkFile(Narrow(path));
+            } else if (g_app) {
+              g_app->PostToast("Drop an .apk file to install", 2);
+            }
+          }
+        }
+      }
+      DragFinish(hdrop);
+    }
+    return 0;
+  }
+
+  // F11 toggles borderless fullscreen; Escape exits fullscreen only.
+  if (msg == WM_KEYDOWN) {
+    if (wParam == VK_F11) {
+      if (g_app) g_app->ToggleFullscreen();
+      return 0;
+    }
+    if (wParam == VK_ESCAPE && g_app && g_app->fullscreen) {
+      g_app->ToggleFullscreen();
+      return 0;
+    }
   }
 
   if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam)) return TRUE;
@@ -189,6 +240,54 @@ void ToggleMaximize(HWND hwnd) {
 
 bool IsMaximized(HWND hwnd) { return hwnd && IsZoomed(hwnd); }
 
+void SetWindowFullscreen(HWND hwnd, bool fullscreen) {
+  if (!hwnd) return;
+
+  static HWND s_hwnd = nullptr;
+  static bool s_fullscreen = false;
+  static WINDOWPLACEMENT s_savedPlacement{};
+  static LONG_PTR s_savedStyle = 0;
+
+  if (s_hwnd != hwnd) {
+    s_hwnd = hwnd;
+    s_fullscreen = false;
+    s_savedPlacement = WINDOWPLACEMENT{};
+    s_savedPlacement.length = sizeof(WINDOWPLACEMENT);
+    s_savedStyle = 0;
+  }
+  if (fullscreen == s_fullscreen) return;
+
+  if (fullscreen) {
+    s_savedPlacement = WINDOWPLACEMENT{};
+    s_savedPlacement.length = sizeof(WINDOWPLACEMENT);
+    GetWindowPlacement(hwnd, &s_savedPlacement);
+    s_savedStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+
+    RECT target{};
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+      target = mi.rcMonitor;
+    } else {
+      GetWindowRect(hwnd, &target);
+    }
+
+    SetWindowLongPtrW(hwnd, GWL_STYLE, static_cast<LONG_PTR>(WS_POPUP | WS_VISIBLE));
+    SetWindowPos(hwnd, nullptr, target.left, target.top, target.right - target.left,
+                 target.bottom - target.top, SWP_FRAMECHANGED | SWP_NOZORDER);
+    s_fullscreen = true;
+    return;
+  }
+
+  SetWindowLongPtrW(hwnd, GWL_STYLE, s_savedStyle);
+  if (s_savedPlacement.length == sizeof(WINDOWPLACEMENT)) {
+    SetWindowPlacement(hwnd, &s_savedPlacement);
+  }
+  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+               SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  s_fullscreen = false;
+}
+
 int RunMainWindow(HINSTANCE instance, App& app) {
   // Per-monitor DPI awareness (resolved dynamically so older SDK headers still build).
   if (HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
@@ -234,6 +333,7 @@ int RunMainWindow(HINSTANCE instance, App& app) {
     UnregisterClassW(L"VexoraMainWindow", instance);
     return 1;
   }
+  DragAcceptFiles(hwnd, TRUE);
   g_hwnd = hwnd;
   g_app = &app;
   g_running = true;

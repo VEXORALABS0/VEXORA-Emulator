@@ -1,8 +1,8 @@
 # VEXORA Emulator
 
 Ultra-lightweight Windows Android emulator shell built for 3-4 GB RAM machines.
-A native C++17 Win32 + DirectX 11 + Dear ImGui desktop front end with a BlueStacks 5-style
-dark gaming UI, a built-in Raw Input keymapper, and the AOSP QEMU engine embedded straight
+A native C++17 Win32 + DirectX 11 + Dear ImGui desktop front end with a BlueStacks 5-inspired
+dark gaming shell, a built-in Raw Input keymapper, and the AOSP QEMU engine embedded straight
 into the window.
 
 - **Frontend footprint:** ~19 MB private bytes / ~40 MB working set for the VEXORA shell itself on Windows 11 (D3D11 + ImGui, no Electron/CEF); private memory stays under 30 MB.
@@ -47,19 +47,27 @@ The script performs four steps:
    | --- | --- |
    | `hw.ramSize` | `1536` |
    | `hw.cpu.ncore` | `2` |
-   | `hw.gpu.enabled` | `yes` |
-   | `hw.gpu.mode` | `angle_indirect` |
-   | `hw.mainKeys` | `yes` |
+   | `hw.lcd.width` / `hw.lcd.height` / `hw.lcd.density` | `1280` / `720` / `320` (240 at 960x540) |
+   | `hw.gpu.enabled` / `hw.gpu.mode` | `yes` / `angle_indirect` |
+   | `hw.keyboard` / `hw.mainKeys` | `yes` / `yes` |
    | `disk.dataPartition.size` | `4096M` |
-   | `hw.lcd.width` / `hw.lcd.height` / `hw.lcd.density` | `1280` / `720` / `320` |
+   | `skin.dynamic` / `skin.name` | `yes` / `1280x720` |
+   | `showDeviceFrame` | `no` |
+   | `hw.audioInput` / `hw.camera.back` / `hw.camera.front` | `no` / `none` / `none` |
 
-   Optional low-end extras: `hw.keyboard=yes`, `hw.audioInput=no`, front/back cameras disabled,
-   dynamic 1280x720 skin, device frame off.
+   The script **removes `skin.path` and `disk.dataPartition.path` lines**. That is the
+   persistent AVD userdata fix for Android's **"Encryption unsuccessful"** screen: AVDs
+   created by recent `avdmanager` builds can point `disk.dataPartition.path` at a throwaway
+   `<temp>` path while the `encryptionkey.img` stays in the AVD folder. On the next boot the
+   key no longer matches the wiped data partition and Android refuses to mount `/data`.
+   Dropping that line keeps `userdata-qemu.img` and `encryptionkey.img` together inside the
+   AVD directory, so the guest boots cleanly every time. VEXORA applies the same removal in
+   `PatchAvdConfig` before every engine launch.
 4. **Dear ImGui v1.91.9b** - Win32 + DirectX 11 backends fetched into `third_party\imgui\`.
 
 Optional switches: `-SkipSdk` (skip steps 1-3) and `-SkipImGui` (skip step 4). The script is
-re-runnable and skips work that is already complete. Progress is printed to the console;
-when run via a background job you can redirect it to `engine\setup.log`.
+re-runnable and skips work that is already complete (cached downloads included). Progress is
+printed to the console; when run via a background job you can redirect it to `engine\setup.log`.
 
 > The script needs `java.exe` on `PATH`. If it is missing, install a JDK (Temurin 17 or similar),
 > open a new terminal and run `setup_engine.ps1` again.
@@ -88,7 +96,8 @@ Output: `build\Vexora.exe` (statically linked with `-static -static-libgcc -stat
 
 If `third_party/imgui` is missing at configure time, CMake fetches Dear ImGui `v1.91.9b`
 automatically via `FetchContent`. The build also stages `profiles\`, `screenshots\` and
-`logs\` next to the executable.
+`logs\` next to the executable. A prebuilt package is produced by the GitHub Actions workflow
+described below.
 
 ---
 
@@ -105,10 +114,17 @@ screenshots\
 logs\vexora.log
 ```
 
-Click **START ENGINE** in the canvas (or press the orange accent button on the standby card).
-VEXORA then:
+Like BlueStacks, VEXORA **auto-launches straight into the Android instance** on startup when
+the engine is present (`engine\platform-tools\adb.exe` and `engine\emulator\emulator.exe`):
+the first frame schedules `LaunchEngine()` automatically, no click required. If the engine
+folder is missing, the standby card offers **RE-CHECK ENGINE** and reminds you to run
+`setup_engine.ps1`. The engine can also be started manually with **START ENGINE** or stopped
+with **STOP** on the boot overlay.
 
-1. patches the AVD `config.ini` with the current Settings values,
+At launch VEXORA:
+
+1. patches the AVD `config.ini` with the current Settings values (and strips `skin.path` /
+   `disk.dataPartition.path`),
 2. spawns `engine\emulator\emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim
    -no-snapshot-load -no-snapshot-save -memory <MB> -cores <N> -no-metrics -netdelay none -netspeed full`,
 3. waits for the emulator Qt window, calls `SetParent` + `WS_CHILD` to reparent it into the
@@ -124,10 +140,12 @@ chrome above/right of the guest framebuffer - trim it live with
 
 ## UI reference
 
-- **Top bar:** VEXORA EMULATOR logo, AVD name, engine state pill, live FPS, shell RAM (process
-  working set), minimize / maximize / close. Drag the bar to move the window; double-click to
-  maximize.
-- **Right sidebar (52 px):**
+BlueStacks 5-inspired dark gaming shell:
+
+- **Top bar (dark tab strip):** VEXORA logo and brand, AVD name and engine-state pills, live
+  FPS and shell RAM (working-set) pills, and the window controls (minimize / maximize / close).
+  Drag the bar to move the window; double-click to maximize.
+- **Right toolbar (56 px):**
 
   | button | action |
   | --- | --- |
@@ -143,6 +161,11 @@ chrome above/right of the guest framebuffer - trim it live with
 
 - **Status bar:** engine state dot, latest log line, active keymap profile, touch injection mode,
   shortcut hints.
+- **Fullscreen:** press **F11** to toggle borderless monitor fullscreen; **Esc** leaves fullscreen.
+  Entering fullscreen closes the keymap overlay, settings modal and log drawer.
+- **Drag-and-drop APK install:** drop an `.apk` file from Explorer onto the VEXORA window while
+  the engine is running; it runs `adb install -r <dropped file>` and reports the result as a
+  toast and a log line. Any other dropped file shows a hint toast.
 
 ### Settings modal
 
@@ -156,21 +179,41 @@ when saved.
 - **Viewport crop:** right / top pixels of the reparented emulator window to clip away
 - **Root touch injection:** try `adb root` + `sendevent` evdev multitouch; off = `input` fallback
 
-Buttons: **SAVE** writes settings (applied on next engine start), **SAVE & RESTART ENGINE**
-restarts a running engine with the new RAM / cores / resolution.
+Buttons: **CANCEL** closes without saving, **SAVE** writes settings (applied on next engine
+start), **SAVE & RESTART ENGINE** restarts a running engine with the new RAM / cores / resolution.
 
 ---
 
-## Keymapping
+## Key list and keymapping
 
-Press **F1** (or the sidebar keyboard button) to open the visual keymap editor over the viewport.
-While the editor is open the emulator child window is hidden so the overlay takes input.
+| key | bind |
+| --- | --- |
+| **F1** | toggle the keymap overlay editor (also exits aim mode if active) |
+| **F11** | toggle fullscreen |
+| **Esc** | exit fullscreen (when in fullscreen) |
+| **W / A / S / D** | analog d-pad swipe around the WASD d-pad anchor |
+| **Right mouse button (hold)** | aim mode: captures the mouse inside the viewport and converts deltas into swipe motion |
+| **Left mouse button** | fire tap at the FIRE control while aiming |
+| **Space, Shift, R, 1, 2, 3, 4, Tab** | custom tap keys at their overlay coordinates |
 
-- **Drag** any control to move it. **Mouse wheel** over a control resizes it (d-pad radius,
-  aim zone extents, tap/fire radius).
-- Toolbar: mouse sensitivity slider, d-pad radius slider, **RESET** (restore default layout),
-  **SAVE PROFILE** (writes `profiles\<profile>.json`).
-- **F1** again closes the editor and restores the emulator view.
+Press **F1** (or the toolbar keyboard button) to open the BlueStacks-style keymapping editor
+as a dark floating panel over the dimmed viewport. While the editor is open the emulator child
+window is hidden so the overlay takes input.
+
+- **Floating panel:** rounded `#12151C` card with shadow, subtle border, faint grid and a
+  64 px `#15181F` header strip with orange accent line and orange **KEYMAP EDITOR** mark.
+- **Draggable controls:** left-drag the orange WASD D-pad circle (with W/A/S/D keycaps), the
+  blue right-click aim zone (corner brackets, center crosshair, `RMB AIM ZONE` chip), the red
+  fire button (`LMB FIRE`) or any blue tap key (`SPACE`, `SHIFT`, `R`, `TAB`, `1`-`4`).
+- **Mouse wheel** over a control resizes it (d-pad radius, aim zone extents, tap/fire radius).
+- **Clean tooltips:** hovering any control shows a floating card with its key badge, name and
+  `Drag to move  -  Wheel to resize` hint, clamped inside the panel.
+- **Header controls:** mouse sensitivity slider, d-pad radius slider, profile status
+  (UNSAVED CHANGES / PROFILE SAVED), **RESET** (restore default layout), **SAVE PROFILE**
+  (writes `profiles\<profile>.json`).
+- A bottom hint strip lists the editor shortcuts; **F1** again closes the editor and restores
+  the emulator view. The open editor also excludes the settings popup and activity log drawer
+  so they stay clickable.
 
 Default profile (`profiles/default_fps.json`):
 
@@ -203,10 +246,10 @@ CMakeLists.txt          Windows x64 build, static runtime, ImGui bundled from th
 profiles/default_fps.json   default keymap layout
 src/
   main.cpp              wWinMain entry
-  main_window.cpp       borderless Win32 window, D3D11 swapchain, ImGui frame loop
-  app.h / app.cpp       shared state, actions (APK, screenshot, rotate, shake), frame composition
-  sidebar.cpp           top bar, right sidebar, status bar, log drawer, settings modal
-  overlay_ui.cpp        keymap editor overlay (drag/drop, wheel resize, sliders, save)
+  main_window.cpp       borderless Win32 window, D3D11 swapchain, F11/Esc fullscreen, APK drop, ImGui loop
+  app.h / app.cpp       shared state, actions (APK, screenshot, rotate, shake, fullscreen), frame composition
+  sidebar.cpp           top bar, right toolbar, status bar, log drawer, settings modal
+  overlay_ui.cpp        floating keymap editor panel (BlueStacks chips, tooltips, drag, wheel, sliders, save)
   ui_theme.h / ui_theme.cpp   dark theme, fonts, vector icon set, buttons, pills
   emulator_host.*       emulator spawning, window reparenting, boot detection, shutdown
   touch_injector.*      persistent sendevent multitouch bridge + input fallback
@@ -215,6 +258,8 @@ src/
   config.*              config.json + keymap profiles + AVD config.ini patcher
   proc.* / common.*     child process pipes, paths, strings, timing
   json_min.h            header-only JSON DOM
+tools/verify_shell.ps1  automated shell / embedding smoke verification
+tools/make_dist.ps1     stage dist\ from build-mingw\Vexora.exe + write SHA256SUMS.txt
 .github/workflows/build.yml   Windows CI build + artifact upload
 ```
 
@@ -224,15 +269,71 @@ src/
 
 1. checks out the repo and fetches Dear ImGui v1.91.9b into `third_party/imgui` when missing,
 2. configures with `cmake -G "Visual Studio 17 2022" -A x64` and builds `Release`,
-3. stages `Vexora.exe`, `setup_engine.ps1`, `README.md`, `profiles\`, `screenshots\`, `logs\`,
-4. uploads the `Vexora-Windows-x64` artifact (`Vexora-Windows-x64.zip`).
+3. verifies `build\Release\Vexora.exe` and stages `Vexora.exe`, `setup_engine.ps1`, `README.md`,
+   `profiles\`, `screenshots\`, `logs\`,
+4. uploads the `Vexora-Windows-x64` artifact (`Vexora-Windows-x64.zip`, 30-day retention).
 
 The engine (`engine/`) is not bundled - end users run `setup_engine.ps1` once on their PC.
+
+## Verification script
+
+`tools\verify_shell.ps1` is an automated shell / embedding smoke test (Windows PowerShell 5.1+).
+It never launches or kills the emulator itself; it only drives `Vexora.exe` and inspects windows:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify_shell.ps1
+# optional:
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify_shell.ps1 `
+  -ExePath "C:\path\Vexora.exe" -EmbedWaitSec 60 -KeepRunning
+```
+
+Parameters: `-ExePath`, `-WindowWaitSec` (default 8), `-EmbedWaitSec` (default 30), `-SkipAdb`,
+`-SkipScreenshot`, `-KeepRunning`.
+
+Checks performed:
+
+1. Finds/locates `Vexora.exe`, launches it and waits for the main window titled `*VEXORA*`.
+2. Polls for the `VexoraViewportHost` child window and the reparented Qt emulator window
+   (class contains `Qt`, title contains `Android Emulator`) - both must be visible, inside the
+   VEXORA client area, at least 600x300, and the Qt window must fill the host.
+3. Critical: no visible top-level Qt toolbar (`Emulator` / class containing `ToolSaveBits`) and
+   no visible top-level Android Emulator window may remain on the desktop.
+4. Prints embedding lines from `logs\vexora.log`.
+5. Optional adb sanity: `adb devices` and `getprop sys.boot_completed` (skipped with `-SkipAdb`).
+6. Optional screenshot of the VEXORA window to `%TEMP%\vexora_verify.png` (`-SkipScreenshot`).
+
+Exit code `0` only when all three critical checks pass; by default the script closes the
+VEXORA process it started (pass `-KeepRunning` to leave it running).
+
+If the repo also contains `tools\verify_input.ps1` (keymap / touch injection verification), the
+packaging script below stages it alongside `verify_shell.ps1` into `dist\tools\`.
+
+## Packaging `dist\`
+
+`tools\make_dist.ps1` (Windows PowerShell 5.1+) stages the distributable folder from the repo:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_dist.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_dist.ps1 -SkipBuild
+```
+
+It copies `build-mingw\Vexora.exe` to `dist\Vexora.exe`, plus `README.md`, `setup_engine.ps1`,
+`profiles\` and `tools\verify_shell.ps1` (and `tools\verify_input.ps1` when present), creates
+`dist\logs\` and `dist\screenshots\`, preserves an existing `dist\config.json`, and writes
+`dist\SHA256SUMS.txt` with the SHA-256 of every file in `dist\` (excluding itself). It prints
+the `Vexora.exe` hash. Default mode stages the existing build output and errors out if
+`build-mingw\Vexora.exe` is missing (it may try an incremental `cmake --build build-mingw`
+when the build folder and CMake are available); `-SkipBuild` never invokes a build and errors
+out when the executable is missing.
 
 ## Troubleshooting
 
 - **"engine not installed" on the standby card:** run `setup_engine.ps1` from the project root,
   or place `engine\` beside `Vexora.exe`, then click **RE-CHECK ENGINE**.
+- **Android shows "Encryption unsuccessful":** confirm the AVD `config.ini` has no
+  `disk.dataPartition.path=` line (VEXORA and `setup_engine.ps1` remove it). If the screen still
+  appears on an older AVD, stop the emulator, delete `userdata-qemu.img*` and `encryptionkey.img`
+  inside `%USERPROFILE%\.android\avd\Vexora_VM.avd\`, and start the engine again.
 - **Emulator fails to launch:** check `logs\vexora.log`; verify hardware virtualization is on and
   test manually with `engine\emulator\emulator.exe -avd Vexora_VM -gpu angle_indirect`. If ANGLE
   misbehaves on an old GPU, set `config.json` `"gpuMode"` to `"swiftshader_indirect"`.

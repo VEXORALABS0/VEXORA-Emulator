@@ -5,13 +5,13 @@
 namespace vx::theme {
 
 // Palette (#12141A bg, #1C1F26 sidebar, #FF7A00 / #00A8FF accents).
-inline constexpr ImU32 kBg = IM_COL32(0x12, 0x14, 0x1A, 255);
-inline constexpr ImU32 kBgDeep = IM_COL32(0x0D, 0x0F, 0x14, 255);
-inline constexpr ImU32 kSidebar = IM_COL32(0x1C, 0x1F, 0x26, 255);
-inline constexpr ImU32 kPanel = IM_COL32(0x16, 0x19, 0x21, 255);
-inline constexpr ImU32 kPanelAlt = IM_COL32(0x23, 0x27, 0x33, 255);
-inline constexpr ImU32 kHover = IM_COL32(0x2A, 0x30, 0x3E, 255);
-inline constexpr ImU32 kBorder = IM_COL32(0x2A, 0x2F, 0x3A, 255);
+inline constexpr ImU32 kBg = IM_COL32(0x14, 0x16, 0x1C, 255);
+inline constexpr ImU32 kBgDeep = IM_COL32(0x0B, 0x0D, 0x11, 255);
+inline constexpr ImU32 kSidebar = IM_COL32(0x1A, 0x1D, 0x24, 255);
+inline constexpr ImU32 kPanel = IM_COL32(0x17, 0x1A, 0x21, 255);
+inline constexpr ImU32 kPanelAlt = IM_COL32(0x24, 0x28, 0x33, 255);
+inline constexpr ImU32 kHover = IM_COL32(0x2D, 0x33, 0x40, 255);
+inline constexpr ImU32 kBorder = IM_COL32(0x2B, 0x30, 0x3B, 255);
 inline constexpr ImU32 kText = IM_COL32(0xE8, 0xEB, 0xF2, 255);
 inline constexpr ImU32 kTextDim = IM_COL32(0x8B, 0x93, 0xA6, 255);
 inline constexpr ImU32 kTextFaint = IM_COL32(0x5E, 0x66, 0x77, 255);
@@ -30,7 +30,7 @@ enum class Icon {
   Keymap, Apk, Camera, VolumeUp, VolumeDown, Rotate, Shake, Gear,
   Back, Home, Recents, Play, Stop, Minimize, Maximize, Restore, Close,
   Check, Warning, Info, Log, Engine, Save, Target, Aim, Dpad, Tap, Trash,
-  ChevronDown, Cpu, Memory, Monitor, Bolt
+  ChevronDown, Cpu, Memory, Monitor, Bolt, Fullscreen, FullscreenExit
 };
 
 // Applies VEXORA style (colors, rounding, padding, borders) to the current ImGui context.

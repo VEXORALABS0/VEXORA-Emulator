@@ -117,11 +117,42 @@ struct RawDevice {
   int sMinX = 0, sMaxX = 0, sMinY = 0, sMaxY = 0;
 };
 
+void ParseAbsAxis(RawDevice& cur, const std::string& axis, const std::string& tail) {
+  int mn = 0, mx = 0;
+  const char* pmn = std::strstr(tail.c_str(), "min ");
+  const char* pmx = std::strstr(tail.c_str(), "max ");
+  if (pmn) std::sscanf(pmn, "min %d", &mn);
+  if (pmx) std::sscanf(pmx, "max %d", &mx);
+
+  if (axis == "ABS_MT_POSITION_X") {
+    cur.mtX = true;
+    cur.mtMinX = mn;
+    cur.mtMaxX = mx;
+  } else if (axis == "ABS_MT_POSITION_Y") {
+    cur.mtY = true;
+    cur.mtMinY = mn;
+    cur.mtMaxY = mx;
+  } else if (axis == "ABS_X") {
+    cur.sX = true;
+    cur.sMinX = mn;
+    cur.sMaxX = mx;
+  } else if (axis == "ABS_Y") {
+    cur.sY = true;
+    cur.sMinY = mn;
+    cur.sMaxY = mx;
+  }
+}
+
 // Parses `getevent -pl` into one block per "add device" line.
+// getevent prints the type header ("ABS (0003):") only on the first axis of a
+// type; every following axis of that type is a continuation line indented with
+// spaces and starts directly with "ABS_...". Both forms must be parsed or the
+// second touch axis (e.g. ABS_MT_POSITION_Y / ABS_Y) is silently lost.
 std::vector<RawDevice> ParseGetEvent(const std::string& out) {
   std::vector<RawDevice> devices;
   RawDevice cur;
   bool haveCur = false;
+  bool inAbs = false;
 
   for (const std::string& raw : SplitLines(out)) {
     std::string line = raw;
@@ -132,6 +163,7 @@ std::vector<RawDevice> ParseGetEvent(const std::string& out) {
       if (haveCur && !cur.path.empty()) devices.push_back(cur);
       cur = RawDevice();
       haveCur = true;
+      inAbs = false;
       size_t colon = trimmed.find(':');
       if (colon != std::string::npos) {
         cur.path = Trim(trimmed.substr(colon + 1));
@@ -148,39 +180,40 @@ std::vector<RawDevice> ParseGetEvent(const std::string& out) {
       } else {
         cur.name = Trim(trimmed.substr(5));
       }
+      inAbs = false;
       continue;
     }
 
     size_t absPos = line.find("ABS (0003):");
-    if (absPos == std::string::npos) continue;
-    std::string rest = line.substr(absPos + std::strlen("ABS (0003):"));
-    size_t colon = rest.find(':');
-    if (colon == std::string::npos) continue;
-    std::string axis = Trim(rest.substr(0, colon));
-    std::string tail = rest.substr(colon + 1);
+    if (absPos != std::string::npos) {
+      inAbs = true;
+      std::string rest = line.substr(absPos + std::strlen("ABS (0003):"));
+      size_t colon = rest.find(':');
+      if (colon != std::string::npos) {
+        ParseAbsAxis(cur, Trim(rest.substr(0, colon)), rest.substr(colon + 1));
+      }
+      continue;
+    }
 
-    int mn = 0, mx = 0;
-    const char* pmn = std::strstr(tail.c_str(), "min ");
-    const char* pmx = std::strstr(tail.c_str(), "max ");
-    if (pmn) std::sscanf(pmn, "min %d", &mn);
-    if (pmx) std::sscanf(pmx, "max %d", &mx);
-
-    if (axis == "ABS_MT_POSITION_X") {
-      cur.mtX = true;
-      cur.mtMinX = mn;
-      cur.mtMaxX = mx;
-    } else if (axis == "ABS_MT_POSITION_Y") {
-      cur.mtY = true;
-      cur.mtMinY = mn;
-      cur.mtMaxY = mx;
-    } else if (axis == "ABS_X") {
-      cur.sX = true;
-      cur.sMinX = mn;
-      cur.sMaxX = mx;
-    } else if (axis == "ABS_Y") {
-      cur.sY = true;
-      cur.sMinY = mn;
-      cur.sMaxY = mx;
+    if (inAbs) {
+      if (trimmed.rfind("ABS_", 0) == 0) {
+        // Continuation line for another axis of the same ABS type.
+        size_t colon = trimmed.find(':');
+        if (colon != std::string::npos) {
+          ParseAbsAxis(cur, Trim(trimmed.substr(0, colon)), trimmed.substr(colon + 1));
+        }
+        continue;
+      }
+      // Another event-type section header ("KEY (0001): ...") or footer ends ABS.
+      if (line.find(" (") != std::string::npos && trimmed.find("):") != std::string::npos) {
+        inAbs = false;
+        continue;
+      }
+      if (trimmed.empty()) continue;
+      if (trimmed.rfind("input props", 0) == 0 || trimmed.rfind("events:", 0) == 0) {
+        inAbs = false;
+      }
+      continue;
     }
   }
   if (haveCur && !cur.path.empty()) devices.push_back(cur);
@@ -602,11 +635,29 @@ void TouchInjector::Start(const std::string& adbPath, const std::string& serial,
     d.devPath = chosen.path;
     d.devName = chosen.name;
 
-    bool writable = false;
-    if (adbOk) {
+    auto deviceWritable = [&]() -> bool {
       ProcResult rt = RunProcess(BuildAdbCmd(adbPath, serial, {"shell", "test", "-w", chosen.path}),
                                  {}, 5000);
-      if (rt.launched && rt.exitCode == 0) writable = true;
+      return rt.launched && rt.exitCode == 0;
+    };
+
+    bool writable = false;
+    if (adbOk) {
+      writable = deviceWritable();
+      // adb root may be unavailable (production build / adbd not restarted yet):
+      // grant write access via chmod, first directly (root adbd), then through su.
+      if (!writable) {
+        RunProcess(BuildAdbCmd(adbPath, serial, {"shell", "chmod", "666", chosen.path}), {}, 5000);
+        writable = deviceWritable();
+      }
+      if (!writable) {
+        RunProcess(BuildAdbCmd(adbPath, serial, {"shell", "su", "0", "chmod", "666", chosen.path}), {},
+                   5000);
+        writable = deviceWritable();
+      }
+      if (writable) {
+        d.Log("touch injector: device writable " + chosen.name + " " + chosen.path);
+      }
     }
 
     if (writable) {

@@ -250,7 +250,7 @@ try {
         }
 
         for ($i = $lines.Count - 1; $i -ge 0; $i--) {
-            if ($lines[$i] -match '^\s*skin\.path\s*=') {
+            if ($lines[$i] -match '^\s*skin\.path\s*=' -or $lines[$i] -match '^\s*disk\.dataPartition\.path\s*=') {
                 $lines.RemoveAt($i)
             }
         }

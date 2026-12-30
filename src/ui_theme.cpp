@@ -365,6 +365,26 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
       dl->AddConvexPolyFilled(bolt, 6, color);
       break;
     }
+    case Icon::Fullscreen: {
+      // Four outward corner brackets.
+      L(-0.82f, -0.34f, -0.82f, -0.82f); L(-0.82f, -0.82f, -0.34f, -0.82f);
+      L(0.82f, -0.34f, 0.82f, -0.82f);  L(0.82f, -0.82f, 0.34f, -0.82f);
+      L(-0.82f, 0.34f, -0.82f, 0.82f);  L(-0.82f, 0.82f, -0.34f, 0.82f);
+      L(0.82f, 0.34f, 0.82f, 0.82f);    L(0.82f, 0.82f, 0.34f, 0.82f);
+      break;
+    }
+    case Icon::FullscreenExit: {
+      // Four inward corner brackets.
+      L(-0.82f, -0.34f, -0.82f, -0.82f); L(-0.82f, -0.82f, -0.34f, -0.82f);
+      L(0.82f, -0.34f, 0.82f, -0.82f);  L(0.82f, -0.82f, 0.34f, -0.82f);
+      L(-0.82f, 0.34f, -0.82f, 0.82f);  L(-0.82f, 0.82f, -0.34f, 0.82f);
+      L(0.82f, 0.34f, 0.82f, 0.82f);    L(0.82f, 0.82f, 0.34f, 0.82f);
+      L(-0.34f, -0.34f, -0.34f, -0.68f); L(-0.34f, -0.68f, -0.68f, -0.68f);
+      L(0.34f, -0.34f, 0.34f, -0.68f);  L(0.34f, -0.68f, 0.68f, -0.68f);
+      L(-0.34f, 0.34f, -0.34f, 0.68f);  L(-0.34f, 0.68f, -0.68f, 0.68f);
+      L(0.34f, 0.34f, 0.34f, 0.68f);    L(0.34f, 0.68f, 0.68f, 0.68f);
+      break;
+    }
   }
 }
 

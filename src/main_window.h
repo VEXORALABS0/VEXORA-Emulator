@@ -18,4 +18,7 @@ int RunMainWindow(HINSTANCE instance, App& app);
 void ToggleMaximize(HWND hwnd);
 bool IsMaximized(HWND hwnd);
 
+// Borderless monitor fullscreen with saved placement restore.
+void SetWindowFullscreen(HWND hwnd, bool fullscreen);
+
 }  // namespace vx

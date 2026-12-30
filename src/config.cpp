@@ -348,6 +348,10 @@ bool PatchAvdConfig(const std::string& avdName, const AppConfig& cfg, std::strin
     }
     const std::string key = Trim(line.substr(0, eq));
     if (key == "skin.path") continue;  // remove legacy skin.path entries
+    // "<temp>" points the data partition at a throwaway path; paired with a
+    // persistent encryptionkey.img it produces Android's "Encryption
+    // unsuccessful" screen on the next boot. Keep userdata in the AVD folder.
+    if (key == "disk.dataPartition.path") continue;
 
     bool replaced = false;
     for (size_t i = 0; i < updates.size(); ++i) {

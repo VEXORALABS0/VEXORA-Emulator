@@ -81,16 +81,36 @@ std::set<DWORD> CollectPidSet(const std::vector<ProcEntry>& procs, DWORD root) {
   return pids;
 }
 
-void KillPidTree(DWORD root, const std::vector<ProcEntry>& procs) {
+// Repeated snapshot passes: the emulator wrapper can spawn qemu (and qemu its
+// own helpers) between passes, so re-snapshot until a fresh pass finds no live
+// descendant left. Each found process is terminated and waited on briefly.
+void KillPidTree(DWORD root) {
   if (root == 0) return;
-  const std::set<DWORD> pids = CollectPidSet(procs, root);
   const DWORD self = GetCurrentProcessId();
-  for (DWORD pid : pids) {
-    if (pid == 0 || pid == self) continue;
-    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
-    if (!h) continue;
-    TerminateProcess(h, 1);
-    CloseHandle(h);
+  for (int pass = 0; pass < 16; ++pass) {
+    const std::vector<ProcEntry> procs = SnapshotProcesses();
+    const std::set<DWORD> pids = CollectPidSet(procs, root);
+    bool didWork = false;
+    bool anyAlive = false;
+    for (DWORD pid : pids) {
+      if (pid == 0 || pid == self) continue;
+      HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+      if (!h) {
+        h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+        if (!h) continue;  // already gone (or not ours to kill)
+        didWork = true;
+        TerminateProcess(h, 1);
+        CloseHandle(h);
+        anyAlive = true;
+        continue;
+      }
+      didWork = true;
+      TerminateProcess(h, 1);
+      if (WaitForSingleObject(h, 250) == WAIT_TIMEOUT) anyAlive = true;
+      CloseHandle(h);
+    }
+    if (!didWork) break;  // fresh snapshot shows the tree is fully gone
+    SleepMs(anyAlive ? 150 : 60);
   }
 }
 
@@ -99,6 +119,7 @@ struct FindCtx {
   std::string avdName;
   HWND best = nullptr;
   long long bestArea = 0;
+  int bestTier = 0;
 };
 
 BOOL CALLBACK EnumWindowProc(HWND hwnd, LPARAM lParam) {
@@ -115,20 +136,22 @@ BOOL CALLBACK EnumWindowProc(HWND hwnd, LPARAM lParam) {
       cls == "MSCTFIME UI" || cls == "Progman" || cls == "Shell_TrayWnd") {
     return TRUE;
   }
+  // Skip the Qt tool-window chrome (side toolbar "Qt653QWindowToolSaveBits",
+  // Extended Controls) so it can never be picked as the render surface.
+  if (cls.find("Tool") != std::string::npos) return TRUE;
 
   wchar_t titleBuf[512]{};
   GetWindowTextW(hwnd, titleBuf, 511);
   const std::string title = Narrow(titleBuf);
 
-  bool candidate = false;
-  if (title.find("Android Emulator") != std::string::npos) {
-    candidate = true;
-  } else if (!ctx->avdName.empty() && title.find(ctx->avdName) != std::string::npos) {
-    candidate = true;
+  int tier = 0;
+  if (title.find("Android Emulator") != std::string::npos ||
+      (!ctx->avdName.empty() && title.find(ctx->avdName) != std::string::npos)) {
+    tier = 2;
   } else if (cls.find("Qt") != std::string::npos) {
-    candidate = true;
+    tier = 1;
   }
-  if (!candidate) return TRUE;
+  if (tier == 0) return TRUE;
 
   RECT r{};
   if (!GetWindowRect(hwnd, &r)) return TRUE;
@@ -136,11 +159,43 @@ BOOL CALLBACK EnumWindowProc(HWND hwnd, LPARAM lParam) {
   const long long h = static_cast<long long>(r.bottom) - r.top;
   if (w <= 0 || h <= 0) return TRUE;
   const long long area = w * h;
-  if (area > ctx->bestArea) {
+  if (tier > ctx->bestTier || (tier == ctx->bestTier && area > ctx->bestArea)) {
+    ctx->bestTier = tier;
     ctx->bestArea = area;
     ctx->best = hwnd;
   }
   return TRUE;
+}
+
+// The AOSP emulator ships its side toolbar ("power / volume / rotate ...") and
+// the Extended Controls dialog as separate top-level Qt windows owned by the
+// same qemu process. Reparenting only the main render window leaves that chrome
+// floating on the desktop, so every visible Qt sibling gets hidden.
+struct HideChromeCtx {
+  HWND keep = nullptr;
+  DWORD pid = 0;
+};
+
+BOOL CALLBACK HideQtSiblingProc(HWND hwnd, LPARAM lParam) {
+  const HideChromeCtx* ctx = reinterpret_cast<const HideChromeCtx*>(lParam);
+  if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || hwnd == ctx->keep) return TRUE;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(hwnd, &pid);
+  if (pid != ctx->pid) return TRUE;
+  wchar_t clsBuf[256]{};
+  GetClassNameW(hwnd, clsBuf, 255);
+  const std::string cls = Narrow(clsBuf);
+  if (cls.find("Qt") == std::string::npos) return TRUE;
+  ShowWindow(hwnd, SW_HIDE);
+  return TRUE;
+}
+
+void HideEmulatorChrome(HWND emuHwnd, DWORD pid) {
+  if (emuHwnd == nullptr || pid == 0) return;
+  HideChromeCtx ctx;
+  ctx.keep = emuHwnd;
+  ctx.pid = pid;
+  EnumWindows(HideQtSiblingProc, reinterpret_cast<LPARAM>(&ctx));
 }
 
 // Shared between the UI thread and the adb worker callback so a late callback
@@ -174,6 +229,7 @@ struct EmulatorHost::Impl {
   uint64_t launchMs = 0;
   uint64_t lastFindMs = 0;
   uint64_t lastBootPollMs = 0;
+  uint64_t lastChromeHideMs = 0;
   std::shared_ptr<BootState> boot = std::make_shared<BootState>();
   AppConfig cfg;
 
@@ -297,6 +353,7 @@ bool EmulatorHost::Start(const AppConfig& cfg, std::string& err) {
   d.launchMs = NowMs();
   d.lastFindMs = 0;
   d.lastBootPollMs = 0;
+  d.lastChromeHideMs = 0;
   d.lastHostRect = RECT{0, 0, 0, 0};
   state_ = State::Launching;
   lastError_.clear();
@@ -308,23 +365,27 @@ bool EmulatorHost::Start(const AppConfig& cfg, std::string& err) {
 void EmulatorHost::Stop() {
   if (!impl_) return;
   Impl& d = *impl_;
-  const bool wasActive = (state_ != State::Stopped) || (d.process != nullptr) || embedded_;
+  const bool wasActive = (state_ != State::Stopped) || (d.process != nullptr) || embedded_ ||
+                         (d.emuPid != 0) || (d.windowPid != 0) || (d.emuHwnd != nullptr);
 
-  if (d.adb && !d.adb->Serial().empty()) {
-    d.adb->Enqueue({"emu", "kill"});
-  }
-
-  // Kill the emulator process tree and any engine processes rooted at the window owner.
-  const std::vector<ProcEntry> procs = SnapshotProcesses();
-  if (d.emuPid != 0) KillPidTree(d.emuPid, procs);
-  if (d.windowPid != 0 && d.windowPid != d.emuPid) KillPidTree(d.windowPid, procs);
-
+  // Synchronous process-tree termination is the primary stop path (async adb
+  // `emu kill` is only best-effort and never runs if the app is exiting).
   if (d.process) {
     if (WaitForSingleObject(d.process, 0) != WAIT_OBJECT_0) {
       TerminateProcess(d.process, 1);
+      WaitForSingleObject(d.process, 300);
     }
+  }
+  if (d.emuPid != 0) KillPidTree(d.emuPid);
+  if (d.windowPid != 0 && d.windowPid != d.emuPid) KillPidTree(d.windowPid);
+
+  if (d.process) {
     CloseHandle(d.process);
     d.process = nullptr;
+  }
+
+  if (d.adb && !d.adb->Serial().empty()) {
+    d.adb->Enqueue({"emu", "kill"});
   }
 
   if (d.hostHwnd && IsWindow(d.hostHwnd)) {
@@ -427,6 +488,10 @@ void EmulatorHost::Tick(RECT canvasPx) {
       ex &= ~static_cast<LONG_PTR>(WS_EX_APPWINDOW | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME);
       SetWindowLongPtrW(discovered, GWL_EXSTYLE, ex);
 
+      DWORD ownerPid = 0;
+      GetWindowThreadProcessId(discovered, &ownerPid);
+      HideEmulatorChrome(discovered, ownerPid);
+
       SetParent(discovered, d.hostHwnd);
       ShowWindow(discovered, SW_SHOW);
 
@@ -434,11 +499,10 @@ void EmulatorHost::Tick(RECT canvasPx) {
       emuHwnd_ = discovered;
       d.embedded = true;
       embedded_ = true;
-      DWORD ownerPid = 0;
-      GetWindowThreadProcessId(discovered, &ownerPid);
       d.windowPid = ownerPid;
       d.emuPlaced = false;
       d.lastHostRect = RECT{0, 0, 0, 0};
+      d.lastChromeHideMs = NowMs();
       state_ = State::Booting;
       lastError_.clear();
       d.lastBootPollMs = 0;
@@ -490,13 +554,30 @@ void EmulatorHost::Tick(RECT canvasPx) {
     if (GetParent(d.emuHwnd) != d.hostHwnd) {
       SetParent(d.emuHwnd, d.hostHwnd);
       d.emuPlaced = false;
+      forcePlace = true;
     }
-    if (sizeOk && (rectChanged || forcePlace || !d.emuPlaced)) {
-      const int w = canvasW;
-      const int h = canvasH;
-      SetWindowPos(d.emuHwnd, nullptr, 0, -d.cropTop, w + d.cropRight, h + d.cropTop,
-                   SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-      d.emuPlaced = true;
+    if (sizeOk && d.visible) {
+      // Qt can resize/position itself after SetParent; keep the render window
+      // locked to the host client area on every tick.
+      if (d.emuPlaced) {
+        RECT wr{};
+        POINT org{0, 0};
+        ClientToScreen(d.hostHwnd, &org);
+        if (!GetWindowRect(d.emuHwnd, &wr) || wr.left != org.x || wr.top != org.y ||
+            (wr.right - wr.left) != canvasW || (wr.bottom - wr.top) != canvasH) {
+          d.emuPlaced = false;
+        }
+      }
+      if (rectChanged || forcePlace || !d.emuPlaced) {
+        SetWindowPos(d.emuHwnd, HWND_TOP, 0, 0, canvasW, canvasH,
+                     SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+        d.emuPlaced = true;
+        d.lastChromeHideMs = 0;
+      }
+    }
+    if (d.visible && (d.lastChromeHideMs == 0 || now - d.lastChromeHideMs >= 400)) {
+      d.lastChromeHideMs = now;
+      HideEmulatorChrome(d.emuHwnd, d.windowPid);
     }
     if (d.lastVisibleApplied != d.visible) {
       d.lastVisibleApplied = d.visible;

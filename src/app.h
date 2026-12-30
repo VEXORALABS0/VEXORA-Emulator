@@ -60,6 +60,8 @@ class App {
   void SaveProfile();
   void SaveConfig();
   void RecheckEngine();
+  void ToggleFullscreen();
+  void InstallApkFile(const std::string& apkPath);
 
   HWND hwnd = nullptr;
   HINSTANCE instance = nullptr;
@@ -88,6 +90,7 @@ class App {
   float processRamMb = 0.0f;
 
   // UI / modal state.
+  bool fullscreen = false;
   bool showSettings = false;
   bool showLogs = false;
   AppConfig draftConfig;
@@ -97,6 +100,7 @@ class App {
   int rotateState = 0;
   uint64_t lastScreenshotAt = 0;
   uint64_t restartAt = 0;
+  bool autoLaunchPending = true;
   std::atomic<bool> inputBridgeStarting{false};
   std::atomic<bool> inputBridgeStarted{false};
 
