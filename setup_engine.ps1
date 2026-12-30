@@ -1,0 +1,350 @@
+param(
+    [switch]$SkipSdk,
+    [switch]$SkipImGui
+)
+
+# VEXORA-Emulator - Android SDK engine bootstrap (Windows PowerShell 5.1 compatible)
+# Steps: cmdline-tools, licenses + packages, AVD Vexora_VM, Dear ImGui v1.91.9b.
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+} catch {
+    # TLS 1.2 unavailable - WebClient falls back to system default.
+}
+
+$Root = $PSScriptRoot
+$Engine = Join-Path $Root 'engine'
+# Resolve the long form of TEMP: on some machines $env:TEMP is an 8.3 short path
+# (C:\Users\NAME~1\...) that breaks Move-Item in Windows PowerShell 5.1.
+$TempDir = [System.IO.Path]::GetTempPath().TrimEnd('\')
+$CmdUrl = 'https://dl.google.com/android/repository/commandlinetools-win-17093898_latest.zip'
+$ImguiUrl = 'https://github.com/ocornut/imgui/archive/refs/tags/v1.91.9b.zip'
+$SysImagePackage = 'system-images;android-28;default;x86_64'
+$SysImageDir = Join-Path $Engine 'system-images\android-28\default\x86_64'
+$SdkManager = Join-Path $Engine 'cmdline-tools\latest\bin\sdkmanager.bat'
+$AvdManager = Join-Path $Engine 'cmdline-tools\latest\bin\avdmanager.bat'
+$ImguiDir = Join-Path $Root 'third_party\imgui'
+
+function Get-CachedDownload {
+    param(
+        [string]$Url,
+        [string]$Destination,
+        [long]$MinBytes
+    )
+
+    if (Test-Path -LiteralPath $Destination) {
+        try {
+            $existing = (Get-Item -LiteralPath $Destination).Length
+            if ($existing -ge $MinBytes) {
+                Write-Host "[cache] $Destination ($existing bytes)"
+                return
+            }
+            Write-Host "[cache] $Destination too small ($existing bytes), re-downloading"
+        } catch {
+            # fall through to download
+        }
+    }
+
+    $part = $Destination + '.part'
+    if (Test-Path -LiteralPath $part) {
+        Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+    }
+
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            Write-Host "[download] $Url (attempt $attempt)"
+            $client = New-Object System.Net.WebClient
+            try {
+                $client.Headers.Add('User-Agent', 'VEXORA-setup/1.0')
+                $client.DownloadFile($Url, $part)
+            } finally {
+                $client.Dispose()
+            }
+            $size = (Get-Item -LiteralPath $part).Length
+            if ($size -ge $MinBytes) {
+                Move-Item -LiteralPath $part -Destination $Destination -Force
+                Write-Host "[download] saved $Destination ($size bytes)"
+                return
+            }
+            Write-Host "[download] attempt $attempt returned only $size bytes"
+        } catch {
+            Write-Host "[download] attempt $attempt failed: $($_.Exception.Message)"
+        }
+        if (Test-Path -LiteralPath $part) {
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Seconds 3
+    }
+
+    throw "Failed to download $Url"
+}
+
+function Invoke-Tool {
+    param(
+        [string]$Exe,
+        [string[]]$Arguments,
+        [string]$StdinText
+    )
+
+    if (-not (Test-Path -LiteralPath $Exe)) {
+        throw "Required tool not found: $Exe"
+    }
+
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $exitCode = 1
+    try {
+        if ($null -ne $StdinText -and $StdinText.Length -gt 0) {
+            $StdinText | & $Exe @Arguments
+        } else {
+            & $Exe @Arguments
+        }
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $saved
+    }
+
+    if ($exitCode -ne 0) {
+        throw "Command failed (exit $exitCode): $Exe $($Arguments -join ' ')"
+    }
+}
+
+function Set-IniKey {
+    param(
+        [System.Collections.ArrayList]$Lines,
+        [string]$Key,
+        [string]$Value
+    )
+
+    $pattern = '^\s*' + [regex]::Escape($Key) + '\s*='
+    $replaced = $false
+    for ($i = 0; $i -lt $Lines.Count; $i++) {
+        if ($Lines[$i] -match $pattern) {
+            if (-not $replaced) {
+                $Lines[$i] = "$Key=$Value"
+                $replaced = $true
+            } else {
+                $Lines.RemoveAt($i)
+                $i--
+            }
+        }
+    }
+    if (-not $replaced) {
+        [void]$Lines.Add("$Key=$Value")
+    }
+}
+
+function Get-AvdHome {
+    $avdHome = $env:ANDROID_AVD_HOME
+    if ([string]::IsNullOrWhiteSpace($avdHome)) {
+        $avdHome = Join-Path $env:USERPROFILE '.android\avd'
+    }
+    return $avdHome
+}
+
+try {
+    New-Item -ItemType Directory -Path $Engine -Force | Out-Null
+
+    # ------------------------------------------------------------------
+    # Step 1 - Android SDK Command-Line Tools -> engine\cmdline-tools\latest
+    # ------------------------------------------------------------------
+    if ($SkipSdk) {
+        Write-Host '[step 1] skipped (-SkipSdk)'
+    } elseif (Test-Path -LiteralPath $SdkManager) {
+        Write-Host "[step 1] cmdline-tools already present: $SdkManager"
+    } else {
+        Write-Host '[step 1] fetching Android SDK command-line tools'
+        $cmdZip = Join-Path $TempDir 'commandlinetools-win-17093898_latest.zip'
+        Get-CachedDownload -Url $CmdUrl -Destination $cmdZip -MinBytes 5000000
+
+        $extractDir = Join-Path $TempDir 'vexora-cmdline-tools-extract'
+        if (Test-Path -LiteralPath $extractDir) {
+            Remove-Item -LiteralPath $extractDir -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+        Expand-Archive -LiteralPath $cmdZip -DestinationPath $extractDir -Force
+
+        $zipRoot = Join-Path $extractDir 'cmdline-tools'
+        if (-not (Test-Path -LiteralPath (Join-Path $zipRoot 'bin\sdkmanager.bat'))) {
+            throw "cmdline-tools zip layout unexpected: bin\sdkmanager.bat missing under $zipRoot"
+        }
+
+        $latestDir = Join-Path $Engine 'cmdline-tools\latest'
+        $toolsParent = Join-Path $Engine 'cmdline-tools'
+        New-Item -ItemType Directory -Path $toolsParent -Force | Out-Null
+        if (Test-Path -LiteralPath $latestDir) {
+            Remove-Item -LiteralPath $latestDir -Recurse -Force
+        }
+        Move-Item -LiteralPath $zipRoot -Destination $latestDir
+        Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+
+        if (-not (Test-Path -LiteralPath $SdkManager)) {
+            throw "sdkmanager.bat missing after moving cmdline-tools to $latestDir"
+        }
+        Write-Host "[step 1] installed: $SdkManager"
+    }
+
+    # ------------------------------------------------------------------
+    # Step 2 - licenses + platform-tools, emulator, Android 28 x86_64 image
+    # ------------------------------------------------------------------
+    $env:ANDROID_SDK_ROOT = $Engine
+    $env:ANDROID_HOME = $Engine
+
+    if ($SkipSdk) {
+        Write-Host '[step 2] skipped (-SkipSdk)'
+    } else {
+        if (-not (Get-Command java -ErrorAction SilentlyContinue)) {
+            throw 'Java was not found on PATH. Install JDK 17 or newer (java.exe must be available on PATH) and re-run setup_engine.ps1.'
+        }
+
+        $yLines = 1..25 | ForEach-Object { 'y' }
+        $yText = ($yLines -join "`n") + "`n"
+
+        Write-Host '[step 2] accepting SDK licenses'
+        Invoke-Tool -Exe $SdkManager -Arguments @("--sdk_root=$Engine", '--licenses') -StdinText $yText
+
+        $adbExe = Join-Path $Engine 'platform-tools\adb.exe'
+        $emuExe = Join-Path $Engine 'emulator\emulator.exe'
+        $haveSysImg = (Test-Path -LiteralPath (Join-Path $SysImageDir 'system.img')) -or (Test-Path -LiteralPath (Join-Path $SysImageDir 'system.img.qcow2'))
+        if ((Test-Path -LiteralPath $adbExe) -and (Test-Path -LiteralPath $emuExe) -and $haveSysImg) {
+            Write-Host '[step 2] platform-tools, emulator and system image already installed'
+        } else {
+            Write-Host '[step 2] installing platform-tools, emulator, system-images;android-28;default;x86_64'
+            Invoke-Tool -Exe $SdkManager -Arguments @("--sdk_root=$Engine", 'platform-tools', 'emulator', $SysImagePackage) -StdinText $yText
+        }
+    }
+
+    # ------------------------------------------------------------------
+    # Step 3 - AVD Vexora_VM + config.ini patching
+    # ------------------------------------------------------------------
+    $avdHome = Get-AvdHome
+    $configPath = Join-Path $avdHome 'Vexora_VM.avd\config.ini'
+
+    if ($SkipSdk) {
+        Write-Host '[step 3] skipped (-SkipSdk)'
+    } else {
+        Write-Host '[step 3] creating AVD Vexora_VM'
+        Invoke-Tool -Exe $AvdManager -Arguments @('create', 'avd', '-n', 'Vexora_VM', '-k', $SysImagePackage, '-d', 'pixel', '--force') -StdinText "no`n"
+
+        if (-not (Test-Path -LiteralPath $configPath)) {
+            throw "AVD config.ini not found after create: $configPath"
+        }
+
+        $lines = New-Object System.Collections.ArrayList
+        foreach ($line in [System.IO.File]::ReadAllLines($configPath)) {
+            [void]$lines.Add($line)
+        }
+
+        for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+            if ($lines[$i] -match '^\s*skin\.path\s*=') {
+                $lines.RemoveAt($i)
+            }
+        }
+
+        $required = [ordered]@{
+            'hw.ramSize'              = '1536'
+            'hw.cpu.ncore'            = '2'
+            'hw.gpu.enabled'          = 'yes'
+            'hw.gpu.mode'             = 'angle_indirect'
+            'hw.mainKeys'             = 'yes'
+            'disk.dataPartition.size' = '4096M'
+            'hw.keyboard'             = 'yes'
+            'hw.lcd.width'            = '1280'
+            'hw.lcd.height'           = '720'
+            'hw.lcd.density'          = '320'
+            'skin.dynamic'            = 'yes'
+            'skin.name'               = '1280x720'
+            'showDeviceFrame'         = 'no'
+            'hw.audioInput'           = 'no'
+            'hw.camera.back'          = 'none'
+            'hw.camera.front'         = 'none'
+        }
+
+        foreach ($key in $required.Keys) {
+            Set-IniKey -Lines $lines -Key $key -Value $required[$key]
+        }
+
+        for ($i = $lines.Count - 1; $i -ge 0; $i--) {
+            if ($lines[$i] -match '^\s*skin\.path\s*=') {
+                $lines.RemoveAt($i)
+            }
+        }
+
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [string[]]$outLines = $lines.ToArray()
+        [System.IO.File]::WriteAllLines($configPath, $outLines, $utf8NoBom)
+        Write-Host "[step 3] patched: $configPath"
+    }
+
+    # ------------------------------------------------------------------
+    # Step 4 - Dear ImGui v1.91.9b -> third_party\imgui
+    # ------------------------------------------------------------------
+    if ($SkipImGui) {
+        Write-Host '[step 4] skipped (-SkipImGui)'
+    } elseif (Test-Path -LiteralPath (Join-Path $ImguiDir 'imgui.cpp')) {
+        Write-Host "[step 4] Dear ImGui already present: $(Join-Path $ImguiDir 'imgui.cpp')"
+    } else {
+        Write-Host '[step 4] fetching Dear ImGui v1.91.9b'
+        $imguiZip = Join-Path $TempDir 'imgui-1.91.9b.zip'
+        Get-CachedDownload -Url $ImguiUrl -Destination $imguiZip -MinBytes 200000
+
+        $extractDir = Join-Path $TempDir 'vexora-imgui-extract'
+        if (Test-Path -LiteralPath $extractDir) {
+            Remove-Item -LiteralPath $extractDir -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+        Expand-Archive -LiteralPath $imguiZip -DestinationPath $extractDir -Force
+
+        $srcDir = Join-Path $extractDir 'imgui-1.91.9b'
+        if (-not (Test-Path -LiteralPath (Join-Path $srcDir 'imgui.cpp'))) {
+            throw "ImGui archive layout unexpected: imgui.cpp missing under $srcDir"
+        }
+
+        New-Item -ItemType Directory -Path (Join-Path $Root 'third_party') -Force | Out-Null
+        if (Test-Path -LiteralPath $ImguiDir) {
+            Remove-Item -LiteralPath $ImguiDir -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $ImguiDir -Force | Out-Null
+        Copy-Item -Path (Join-Path $srcDir '*') -Destination $ImguiDir -Recurse -Force
+        Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+
+        if (-not (Test-Path -LiteralPath (Join-Path $ImguiDir 'imgui.cpp'))) {
+            throw "imgui.cpp missing after copy into $ImguiDir"
+        }
+        Write-Host "[step 4] installed: $ImguiDir"
+    }
+
+    # ------------------------------------------------------------------
+    # Summary
+    # ------------------------------------------------------------------
+    $adbPath = Join-Path $Engine 'platform-tools\adb.exe'
+    $emuPath = Join-Path $Engine 'emulator\emulator.exe'
+    $imguiCpp = Join-Path $ImguiDir 'imgui.cpp'
+    $imguiWin32 = Join-Path $ImguiDir 'backends\imgui_impl_win32.cpp'
+    $imguiDx11 = Join-Path $ImguiDir 'backends\imgui_impl_dx11.cpp'
+
+    Write-Host ''
+    Write-Host '=== VEXORA engine setup summary ==='
+    $items = @(
+        @{ Name = 'adb.exe';            Path = $adbPath },
+        @{ Name = 'emulator.exe';       Path = $emuPath },
+        @{ Name = 'sdkmanager.bat';     Path = $SdkManager },
+        @{ Name = 'system image dir';   Path = $SysImageDir },
+        @{ Name = 'avd config.ini';     Path = $configPath },
+        @{ Name = 'imgui.cpp';          Path = $imguiCpp },
+        @{ Name = 'imgui_impl_win32';   Path = $imguiWin32 },
+        @{ Name = 'imgui_impl_dx11';    Path = $imguiDx11 }
+    )
+    foreach ($item in $items) {
+        $state = 'MISSING'
+        if (Test-Path -LiteralPath $item.Path) { $state = 'OK' }
+        Write-Host ("{0,-18} [{1}] {2}" -f $item.Name, $state, $item.Path)
+    }
+    Write-Host '=== done ==='
+    exit 0
+} catch {
+    Write-Host "[error] $($_.Exception.Message)"
+    exit 1
+}

@@ -1,0 +1,22 @@
+{
+  "name": "default_fps",
+  "dpadRadius": 0.105,
+  "mouseSensitivity": 1.0,
+  "aimAnchorX": 0.72,
+  "aimAnchorY": 0.5,
+  "aimHalfWidth": 0.2,
+  "aimHalfHeight": 0.26,
+  "controls": [
+    { "id": "dpad", "kind": "dpad", "label": "WASD", "vk": 0, "x": 0.14, "y": 0.66, "radius": 0.06 },
+    { "id": "aim", "kind": "aim", "label": "AIM", "vk": 2, "x": 0.72, "y": 0.5, "radius": 0.06 },
+    { "id": "fire", "kind": "fire", "label": "FIRE", "vk": 1, "x": 0.88, "y": 0.8, "radius": 0.055 },
+    { "id": "space", "kind": "tap", "label": "SPACE", "vk": 32, "x": 0.88, "y": 0.6, "radius": 0.042 },
+    { "id": "shift", "kind": "tap", "label": "SHIFT", "vk": 160, "x": 0.64, "y": 0.86, "radius": 0.042 },
+    { "id": "r", "kind": "tap", "label": "R", "vk": 82, "x": 0.76, "y": 0.9, "radius": 0.042 },
+    { "id": "tab", "kind": "tap", "label": "TAB", "vk": 9, "x": 0.3, "y": 0.1, "radius": 0.042 },
+    { "id": "1", "kind": "tap", "label": "1", "vk": 49, "x": 0.78, "y": 0.1, "radius": 0.042 },
+    { "id": "2", "kind": "tap", "label": "2", "vk": 50, "x": 0.83, "y": 0.1, "radius": 0.042 },
+    { "id": "3", "kind": "tap", "label": "3", "vk": 51, "x": 0.88, "y": 0.1, "radius": 0.042 },
+    { "id": "4", "kind": "tap", "label": "4", "vk": 52, "x": 0.93, "y": 0.1, "radius": 0.042 }
+  ]
+}
