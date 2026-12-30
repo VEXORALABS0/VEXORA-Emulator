@@ -1,0 +1,31 @@
+namespace vexora.core
+
+pub fn exe_dir() -> str { "." }
+
+pub fn install_root() -> str { "." }
+
+pub fn configs_dir() -> str { "configs" }
+
+pub fn keymaps_dir() -> str { std.path.join(configs_dir(), "keymaps") }
+
+pub fn keymap_path(profile: str) -> str { std.path.join(configs_dir(), "$profile.json") }
+
+pub fn image_dir() -> str { "android-image" }
+
+pub fn tools_dir() -> str { "tools" }
+
+pub fn qemu_dir() -> str { std.path.join(tools_dir(), "qemu") }
+
+pub fn platform_tools_dir() -> str { std.path.join(tools_dir(), "platform-tools") }
+
+pub fn logs_dir() -> str { "logs" }
+
+pub fn screenshots_dir() -> str { "screenshots" }
+
+pub fn settings_file() -> str { std.path.join(configs_dir(), "settings.json") }
+
+pub fn image_manifest_path() -> str { std.path.join(image_dir(), "manifest.json") }
+
+pub fn qemu_exe() -> str { std.path.join(qemu_dir(), "qemu-system-x86_64.exe") }
+
+pub fn adb_exe() -> str { std.path.join(platform_tools_dir(), "adb.exe") }

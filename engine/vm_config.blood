@@ -1,0 +1,50 @@
+namespace vexora.engine
+
+@derive(std.Json)
+pub struct VmConfig {
+    qemuExe: str = ""
+    kernel: str = ""
+    initrd: str = ""
+    systemImg: str = ""
+    userdataImg: str = ""
+    systemFormat: str = "raw"
+    append: str = ""
+    cpuModel: str = "qemu64,+ssse3,+sse4.1,+sse4.2"
+    gpu: str = "virtio-vga-gl"
+    display: str = "sdl,gl=on"
+    renderer: str = "angle_dx11"
+    ramMB: i64 = 1536
+    cpuCores: i64 = 2
+    width: i64 = 1280
+    height: i64 = 720
+    fpsCap: i64 = 60
+    adbPort: i64 = 5555
+    whpx: bool = true
+    headless: bool = false
+    workDir: str = ""
+    extraArgs: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct ImageManifest {
+    name: str = "vexora-android71-x86"
+    version: str = "1.0.0"
+    kernel: str = "kernel"
+    initrd: str = "initrd.img"
+    systemImg: str = "system.img"
+    systemFormat: str = "raw"
+    append: str = "root=/dev/vda rw androidboot.hardware=vexora androidboot.selinux=permissive console=ttyS0 quiet nomodeset vmalloc=512M"
+    cpuModel: str = "qemu64,+ssse3,+sse4.1,+sse4.2"
+    gpu: str = "virtio-vga-gl"
+    display: str = "sdl,gl=on"
+    adbPort: i64 = 5555
+    usesHoudini: bool = true
+    fakeProfile: bool = true
+    extraArgs: Vec<str> = []
+}
+
+pub fn load_image_manifest(path: str) -> ImageManifest needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    let parsed: ImageManifest = std.json.decode(text)?
+    parsed
+}

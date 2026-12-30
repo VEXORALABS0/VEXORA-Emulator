@@ -1,0 +1,71 @@
+namespace vexora.engine
+
+pub struct QemuLauncher {
+    pid: u32 = 0
+    lastCmd: str = ""
+}
+
+pub fn QemuLauncher.build_command_line(move cfg: VmConfig) -> str {
+    let args: Vec<str> = [
+        "-name", "VEXORA",
+        "-machine", "q35,accel=${if cfg.whpx { "whpx" } else { "tcg" }}",
+        "-cpu", cfg.cpuModel,
+        "-smp", "${cfg.cpuCores}",
+        "-m", "${cfg.ramMB}M",
+        "-kernel", cfg.kernel,
+        "-initrd", cfg.initrd,
+        "-append", cfg.append,
+        "-drive", "file=${cfg.systemImg},format=${cfg.systemFormat},if=virtio,readonly=on,index=0",
+        "-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:${cfg.adbPort}-:5555",
+        "-device", "virtio-net-pci,netdev=net0",
+        "-device", cfg.gpu,
+        "-display", (if cfg.headless { "none" } else { cfg.display }),
+        "-device", "qemu-xhci",
+        "-device", "usb-tablet",
+        "-rtc", "base=utc",
+        "-no-reboot"
+    ]
+    let full = args
+    if cfg.userdataImg != "" {
+        full.push("-drive")
+        full.push("file=${cfg.userdataImg},format=raw,if=virtio,index=1")
+    }
+    for e in cfg.extraArgs {
+        full.push(e.clone())
+    }
+    let joined = std.text.join(full, " ")
+    "${cfg.qemuExe} $joined"
+}
+
+pub fn QemuLauncher.start(mut q: QemuLauncher, cfg: VmConfig) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmdLine = QemuLauncher.build_command_line(cfg.clone())
+    q.lastCmd = cmdLine.clone()
+    let cmd = std.sys.command(cfg.qemuExe.clone())
+    let tokens = cmdLine.clone().split(" ")
+    let i: u64 = 1
+    loop (i: u64 = 1) {
+        if i >= tokens.len() { break }
+        std.sys.arg(mut cmd, tokens[i])
+        continue(i + 1)
+    }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let detached = std.sys.IoChild.detach(move child)
+    let pid = detached.unwrap_or_else { move e => { std.sys.IoChild.abort(move e.child); 0 } }
+    if pid == 0 { return false }
+    q.pid = pid
+    true
+}
+
+pub fn QemuLauncher.stop(mut q: QemuLauncher, force: bool) -> () needs { std.sys.Process } {
+    if q.pid == 0 { return }
+    let pidText = std.text.show(q.pid)
+    vexora.core.run_process("taskkill", ["/PID", pidText, "/T", "/F"])
+    q.pid = 0
+}
+
+pub fn QemuLauncher.is_running(q: QemuLauncher) -> bool needs { std.sys.Process } {
+    if q.pid == 0 { return false }
+    let pidText = std.text.show(q.pid)
+    let r = vexora.core.run_process("tasklist", ["/FI", "PID eq $pidText", "/NH"])
+    r.output.contains(pidText)
+}
