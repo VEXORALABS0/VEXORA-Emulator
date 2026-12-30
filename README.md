@@ -64,18 +64,22 @@ The script performs four steps:
    AVD directory, so the guest boots cleanly every time. VEXORA applies the same removal in
    `PatchAvdConfig` before every engine launch.
 
-   **First-boot warmup (the "Encryption unsuccessful" fix):** AOSP android-28 x86_64 runs
-   full-disk encryption on first boot (~60 seconds). If the emulator is killed before that
-   finishes, or `userdata-qemu.img` / `encryptionkey.img` get out of sync, Android boots into
-   `CryptKeeper` with **"Encryption unsuccessful"**. After patching the AVD, `setup_engine.ps1`
-   starts one headless cold boot (`-no-window`, no snapshots), waits until `sys.boot_completed=1`
-   and the focused window is no longer `CryptKeeper` (up to 240s), then shuts the emulator down
-   cleanly with `adb emu kill`. If the first pass fails it wipes `userdata-qemu.img*`,
-   `encryptionkey.img*`, `cache.img*`, locks and `snapshots/`, and retries once. On later runs,
-   an already-warmed AVD (`userdata-qemu.img` + `encryptionkey.img` + `bootcompleted.ini`) skips
-   the warmup. Pass **`-FactoryReset`** to wipe the data partition and redo the warmup on demand.
-   `PatchAvdConfig` also preserves an existing `disk.dataPartition.size` (only seeding `4096M`
-   when the key is missing), so launches never resize the encrypted data partition.
+   **Vendor fstab patch + first-boot warmup (the "Encryption unsuccessful" fix):**
+   `setup_engine.ps1` also strips `,forceencrypt=/dev/block/vdd` from
+   `engine\system-images\android-28\default\x86_64\vendor.img` (the token is overwritten with
+   spaces, byte length unchanged, so ext4 metadata stays intact). Without that flag Android's
+   vold no longer forces full-disk encryption on `/data`, so the first-boot-encryption race that
+   stranded old AVDs in `CryptKeeper` cannot happen. The AVD is left unencrypted
+   (`ro.crypto.state=unsupported`), which also boots faster and is the default for this lean
+   AOSP image. As a belt-and-braces step, `setup_engine.ps1` still runs a headless cold-boot
+   warmup after patching the AVD (`-no-window`, no snapshots): it waits until
+   `sys.boot_completed=1` and the focused window is not `CryptKeeper` (up to 240s), then shuts
+   down cleanly with `adb emu kill`. If a pass fails it wipes `userdata-qemu.img*`,
+   `encryptionkey.img*`, `cache.img*`, locks and `snapshots/` and retries once. An already-warmed
+   AVD (`userdata-qemu.img` + `encryptionkey.img` + `bootcompleted.ini`) skips the warmup on
+   later runs; pass **`-FactoryReset`** to wipe the data partition and redo it on demand.
+   `PatchAvdConfig` preserves an existing `disk.dataPartition.size` (only seeding `4096M` when
+   the key is missing), so launches never resize the data partition.
 4. **Dear ImGui v1.91.9b** - Win32 + DirectX 11 backends fetched into `third_party\imgui\`.
 
 Optional switches: `-SkipSdk` (skip steps 1-3), `-SkipImGui` (skip step 4) and `-FactoryReset`

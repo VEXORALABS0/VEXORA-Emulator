@@ -395,7 +395,7 @@ try {
             $errLog = Join-Path $Env:TEMP 'vexora_avd_warmup.err.log'
             $emuArgs = @('-avd', 'Vexora_VM', '-gpu', 'angle_indirect', '-no-boot-anim',
                          '-no-snapshot-load', '-no-snapshot-save', '-memory', '1536', '-cores', '2',
-                         '-no-metrics', '-feature', '-EncryptUserData', '-no-window')
+                         '-no-metrics', '-no-window')
             $proc = Start-Process -FilePath $emuWarm -ArgumentList $emuArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog
             $deadline = (Get-Date).AddSeconds(260)
             $ok = $false
