@@ -261,7 +261,11 @@ void SetWindowFullscreen(HWND hwnd, bool fullscreen) {
     s_savedPlacement = WINDOWPLACEMENT{};
     s_savedPlacement.length = sizeof(WINDOWPLACEMENT);
     GetWindowPlacement(hwnd, &s_savedPlacement);
-    s_savedStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    // Preserve non-frame style bits (WS_CLIPCHILDREN, WS_CLIPSIBLINGS) and drop
+    // minimize state so F11 always lands on a normal fullscreen window even if
+    // it was pressed while minimized.
+    s_savedStyle = GetWindowLongPtrW(hwnd, GWL_STYLE) & ~static_cast<LONG_PTR>(WS_MINIMIZE);
+    if (s_savedPlacement.showCmd == SW_SHOWMINIMIZED) s_savedPlacement.showCmd = SW_SHOWNORMAL;
 
     RECT target{};
     MONITORINFO mi{};
@@ -272,19 +276,28 @@ void SetWindowFullscreen(HWND hwnd, bool fullscreen) {
       GetWindowRect(hwnd, &target);
     }
 
-    SetWindowLongPtrW(hwnd, GWL_STYLE, static_cast<LONG_PTR>(WS_POPUP | WS_VISIBLE));
-    SetWindowPos(hwnd, nullptr, target.left, target.top, target.right - target.left,
-                 target.bottom - target.top, SWP_FRAMECHANGED | SWP_NOZORDER);
+    // Keep WS_CLIPCHILDREN: without it the DXGI parent swapchain paints over the
+    // embedded emulator child and fullscreen shows an empty dark frame.
+    const LONG_PTR frameBits = WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX |
+                               WS_SYSMENU | WS_BORDER | WS_DLGFRAME | WS_POPUP | WS_MINIMIZE;
+    const LONG_PTR fsStyle = (s_savedStyle & ~frameBits) | WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, fsStyle);
+    ShowWindow(hwnd, SW_RESTORE);
+    SetWindowPos(hwnd, HWND_TOP, target.left, target.top, target.right - target.left,
+                 target.bottom - target.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
     s_fullscreen = true;
     return;
   }
 
-  SetWindowLongPtrW(hwnd, GWL_STYLE, s_savedStyle);
+  SetWindowLongPtrW(hwnd, GWL_STYLE, s_savedStyle | WS_CLIPCHILDREN);
   if (s_savedPlacement.length == sizeof(WINDOWPLACEMENT)) {
     SetWindowPlacement(hwnd, &s_savedPlacement);
   }
   SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  SetForegroundWindow(hwnd);
   s_fullscreen = false;
 }
 

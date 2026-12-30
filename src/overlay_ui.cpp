@@ -1,5 +1,6 @@
-// VEXORA Emulator - keymap editor overlay: dark floating BlueStacks-style panel with
-// draggable D-pad, aim marker, fire button and tap keys, wheel resize, tooltips, sliders.
+// VEXORA Emulator - MSI App Player 5 / BlueStacks 5-style keymap editor overlay:
+// dark graphite floating panel, MSI red header/accent, blue aim + d-pad zones, red fire
+// button; draggable controls, wheel resize, tooltips, sliders.
 #include "ui_panels.h"
 #include "ui_theme.h"
 #include <algorithm>
@@ -9,12 +10,12 @@
 namespace vx::ui {
 namespace {
 
-constexpr ImU32 kPanelBg = IM_COL32(0x12, 0x15, 0x1C, 248);
-constexpr ImU32 kToolbarBg = IM_COL32(0x15, 0x18, 0x1F, 252);
-constexpr ImU32 kChipBg = IM_COL32(0x10, 0x13, 0x19, 240);
-constexpr ImU32 kChipBadgeBg = IM_COL32(0x0C, 0x0E, 0x13, 242);
-constexpr ImU32 kPadFace = IM_COL32(0x15, 0x18, 0x1F, 220);
-constexpr ImU32 kTooltipBg = IM_COL32(0x0E, 0x11, 0x17, 246);
+constexpr ImU32 kPanelBg = IM_COL32(0x13, 0x16, 0x1D, 250);
+constexpr ImU32 kToolbarBg = IM_COL32(0x17, 0x1B, 0x24, 252);
+constexpr ImU32 kChipBg = IM_COL32(0x0F, 0x11, 0x16, 242);
+constexpr ImU32 kChipBadgeBg = IM_COL32(0x0B, 0x0D, 0x12, 245);
+constexpr ImU32 kPadFace = IM_COL32(0x13, 0x16, 0x1D, 224);
+constexpr ImU32 kTooltipBg = IM_COL32(0x0E, 0x10, 0x15, 248);
 constexpr float kToolbarH = 64.0f;
 
 float ClampF(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -193,17 +194,17 @@ void DrawDpadZone(ImDrawList* dl, const KeymapProfile& prof, const KeymapControl
                   float vw, float vh, bool hot, float chipMaxBottom) {
   ImVec2 ctr(v0.x + c.x * vw, v0.y + c.y * vh);
   const float R = prof.dpadRadius * vh;
-  const ImU32 orange = theme::kOrange;
-  const ImU32 ringCol = theme::WithAlpha(orange, hot ? 255 : 200);
+  const ImU32 accent = theme::kBlue;
+  const ImU32 ringCol = theme::WithAlpha(accent, hot ? 255 : 205);
 
-  dl->AddCircleFilled(ctr, R + 7.0f, theme::WithAlpha(orange, hot ? 28 : 14), 64);
+  dl->AddCircleFilled(ctr, R + 7.0f, theme::WithAlpha(accent, hot ? 30 : 14), 64);
   dl->AddCircleFilled(ctr, R, kPadFace, 64);
   dl->AddCircle(ctr, R, ringCol, 64, hot ? 3.0f : 2.0f);
-  dl->AddCircle(ctr, R * 0.74f, theme::WithAlpha(orange, 58), 48, 1.2f);
+  dl->AddCircle(ctr, R * 0.74f, theme::WithAlpha(accent, 58), 48, 1.2f);
   dl->AddLine(ImVec2(ctr.x - R * 0.74f, ctr.y), ImVec2(ctr.x + R * 0.74f, ctr.y),
-              theme::WithAlpha(orange, 46), 1.1f);
+              theme::WithAlpha(accent, 46), 1.1f);
   dl->AddLine(ImVec2(ctr.x, ctr.y - R * 0.74f), ImVec2(ctr.x, ctr.y + R * 0.74f),
-              theme::WithAlpha(orange, 46), 1.1f);
+              theme::WithAlpha(accent, 46), 1.1f);
 
   const char* keys[4] = {"W", "D", "S", "A"};
   const float angles[4] = {-1.5707963f, 0.0f, 1.5707963f, 3.1415926f};
@@ -220,7 +221,7 @@ void DrawDpadZone(ImDrawList* dl, const KeymapProfile& prof, const KeymapControl
     ImVec2 tip(ctr.x + ax * tipR, ctr.y + ay * tipR);
     ImVec2 bl(ctr.x + ax * baseR + px * 5.5f, ctr.y + ay * baseR + py * 5.5f);
     ImVec2 br(ctr.x + ax * baseR - px * 5.5f, ctr.y + ay * baseR - py * 5.5f);
-    dl->AddTriangleFilled(tip, bl, br, theme::WithAlpha(orange, hot ? 250 : 195));
+    dl->AddTriangleFilled(tip, bl, br, theme::WithAlpha(accent, hot ? 250 : 205));
 
     if (showKeycaps) {
       const float off = R - 16.5f - kc * 0.5f;
@@ -230,7 +231,7 @@ void DrawDpadZone(ImDrawList* dl, const KeymapProfile& prof, const KeymapControl
       dl->AddRectFilled(ImVec2(k0.x, k0.y + 1.5f), ImVec2(k1.x, k1.y + 1.5f), IM_COL32(0, 0, 0, 90),
                         5.0f);
       dl->AddRectFilled(k0, k1, kChipBadgeBg, 5.0f);
-      dl->AddRect(k0, k1, theme::WithAlpha(orange, hot ? 255 : 215), 5.0f, 0, 1.4f);
+      dl->AddRect(k0, k1, theme::WithAlpha(accent, hot ? 255 : 215), 5.0f, 0, 1.4f);
       const float kfs = ClampF(kc * 0.62f, 9.5f, 13.0f);
       ImVec2 ts = theme::FontBold()->CalcTextSizeA(kfs, FLT_MAX, 0.0f, keys[i]);
       dl->AddText(theme::FontBold(), kfs,
@@ -249,10 +250,10 @@ void DrawDpadZone(ImDrawList* dl, const KeymapProfile& prof, const KeymapControl
   // Center hub.
   const float hubR = ClampF(R * 0.22f, 9.0f, 14.0f);
   dl->AddCircleFilled(ctr, hubR, theme::WithAlpha(kChipBadgeBg, 245), 24);
-  dl->AddCircle(ctr, hubR, orange, 24, 1.8f);
-  dl->AddCircleFilled(ctr, hubR * 0.34f, orange, 12);
+  dl->AddCircle(ctr, hubR, accent, 24, 1.8f);
+  dl->AddCircleFilled(ctr, hubR * 0.34f, accent, 12);
 
-  DrawCenteredTagChip(dl, ctr.x, ctr.y + R + 8.0f, "WASD", "D-PAD", orange, 10.5f, chipMaxBottom);
+  DrawCenteredTagChip(dl, ctr.x, ctr.y + R + 8.0f, "WASD", "D-PAD", accent, 10.5f, chipMaxBottom);
 }
 
 void DrawTapControl(ImDrawList* dl, const KeymapControl& c, ImVec2 v0, float vw, float vh,
@@ -438,8 +439,10 @@ void DrawKeymapOverlay(App& app) {
 
   dl->PopClipRect();
 
-  // Panel border + orange corner accent above controls.
+  // Panel border + subtle MSI red top edge above controls.
   dl->AddRect(p0, p1, theme::WithAlpha(theme::kBorder, 255), 14.0f, 0, 1.2f);
+  dl->AddLine(ImVec2(p0.x + 18.0f, p0.y + 0.6f), ImVec2(p1.x - 18.0f, p0.y + 0.6f),
+              theme::WithAlpha(theme::kOrange, 150), 1.4f);
 
   // Top toolbar inside the floating panel.
   dl->AddRectFilled(p0, ImVec2(p1.x, barBottom), kToolbarBg, 14.0f, ImDrawFlags_RoundCornersTop);
@@ -515,7 +518,7 @@ void DrawKeymapOverlay(App& app) {
     const KeymapControl& c = prof.controls[hovered];
     const char* hint = "Drag to move  -  Wheel to resize";
     if (c.kind == "dpad") {
-      DrawHoverTooltip(dl, mouse, p0, p1, barBottom + 6.0f, "WASD", "D-PAD", hint, theme::kOrange);
+      DrawHoverTooltip(dl, mouse, p0, p1, barBottom + 6.0f, "WASD", "D-PAD", hint, theme::kBlue);
     } else if (c.kind == "aim") {
       DrawHoverTooltip(dl, mouse, p0, p1, barBottom + 6.0f, "RMB", "AIM ZONE", hint, theme::kBlue);
     } else if (c.kind == "fire") {

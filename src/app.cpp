@@ -66,7 +66,7 @@ void DrawStandby(App& app, ImVec2 v0, ImVec2 v1) {
   dl->AddText(theme::FontTitle(), 23.0f, ImVec2(left + 56.0f, p0.y + 24.0f), theme::kText,
               "VEXORA Emulator");
   dl->AddText(theme::FontUi(), 13.0f, ImVec2(left + 57.0f, p0.y + 52.0f), theme::kTextDim,
-              "BlueStacks-style lightweight Android shell");
+              "MSI App Player / BlueStacks 5 style Android shell");
 
   // Instance info strip.
   const float stripY = p0.y + 86.0f;
@@ -655,8 +655,8 @@ void App::Frame(float dt) {
                                   : theme::WithAlpha(theme::kBorder, 200);
       dl->AddRect(ImVec2(v0.x - 6.0f, v0.y - 6.0f), ImVec2(v1.x + 6.0f, v1.y + 6.0f), frameCol, 10.0f, 0, 1.4f);
     } else {
-      const ImU32 edge = theme::WithAlpha(theme::kOrange, 90);
-      dl->AddRect(ImVec2(0.5f, 0.5f), ImVec2(W - 0.5f, H - 0.5f), edge, 0.0f, 0, 1.0f);
+      dl->AddRect(ImVec2(0.5f, 0.5f), ImVec2(W - 0.5f, H - 0.5f),
+                  theme::WithAlpha(theme::kBgDeep, 255), 0.0f, 0, 1.0f);
     }
     if (st == EmulatorHost::State::Stopped || st == EmulatorHost::State::Failed) {
       DrawStandby(*this, v0, v1);

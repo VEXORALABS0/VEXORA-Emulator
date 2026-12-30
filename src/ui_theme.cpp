@@ -132,11 +132,11 @@ void DrawLogo(ImDrawList* dl, ImVec2 c, float size) {
   // Outer hexagon ring.
   ImVec2 hex[6] = {P(0.0f, -0.95f), P(0.86f, -0.48f), P(0.86f, 0.48f),
                    P(0.0f, 0.95f), P(-0.86f, 0.48f), P(-0.86f, -0.48f)};
-  dl->AddConvexPolyFilled(hex, 6, WithAlpha(kOrange, 34));
+  dl->AddConvexPolyFilled(hex, 6, WithAlpha(kOrange, 44));
   dl->AddPolyline(hex, 6, kOrange, ImDrawFlags_Closed, 2.0f);
-  // Inner "V" chevron in the blue accent.
+  // Inner "V" chevron in bright white.
   ImVec2 v[3] = {P(-0.42f, -0.34f), P(0.0f, 0.40f), P(0.42f, -0.34f)};
-  dl->AddPolyline(v, 3, kBlue, 0, 3.0f);
+  dl->AddPolyline(v, 3, kText, 0, 3.0f);
 }
 
 void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color, float thickness) {

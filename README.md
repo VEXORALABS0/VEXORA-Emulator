@@ -1,9 +1,10 @@
 # VEXORA Emulator
 
 Ultra-lightweight Windows Android emulator shell built for 3-4 GB RAM machines.
-A native C++17 Win32 + DirectX 11 + Dear ImGui desktop front end with a BlueStacks 5-inspired
-dark gaming shell, a built-in Raw Input keymapper, and the AOSP QEMU engine embedded straight
-into the window.
+A native C++17 Win32 + DirectX 11 + Dear ImGui desktop front end styled after the
+MSI App Player 5 / BlueStacks 5 dark gaming shell (graphite surfaces, MSI red accent,
+cool blue highlights), a built-in Raw Input keymapper, and the AOSP QEMU engine embedded
+straight into the window.
 
 - **Frontend footprint:** ~19 MB private bytes / ~40 MB working set for the VEXORA shell itself on Windows 11 (D3D11 + ImGui, no Electron/CEF); private memory stays under 30 MB.
 - **Guest:** Android 9 (API 28) AOSP x86_64, no Google Play Services - lean boot, low idle RAM.
@@ -158,7 +159,10 @@ chrome above/right of the guest framebuffer - trim it live with
 
 ## UI reference
 
-BlueStacks 5-inspired dark gaming shell:
+MSI App Player 5 / BlueStacks 5-inspired dark gaming shell: graphite/charcoal surfaces
+(`#101217` background, `#14171D` sidebar, `#161A22` panels), MSI red accent (`#FF2D3F`),
+cool blue highlight (`#3B9EFF`), green/amber status colors, and a vector icon set drawn at
+runtime (no image assets).
 
 - **Top bar (dark tab strip):** VEXORA logo and brand, AVD name and engine-state pills, live
   FPS and shell RAM (working-set) pills, and the window controls (minimize / maximize / close).
@@ -179,8 +183,11 @@ BlueStacks 5-inspired dark gaming shell:
 
 - **Status bar:** engine state dot, latest log line, active keymap profile, touch injection mode,
   shortcut hints.
-- **Fullscreen:** press **F11** to toggle borderless monitor fullscreen; **Esc** leaves fullscreen.
-  Entering fullscreen closes the keymap overlay, settings modal and log drawer.
+- **Fullscreen:** press **F11** (or the title-bar / toolbar fullscreen button) to toggle borderless
+  monitor fullscreen; **Esc** leaves fullscreen. Entering fullscreen closes the keymap overlay,
+  settings modal and log drawer. The `WS_CLIPCHILDREN` window style is preserved when switching
+  styles so the embedded emulator child window is never painted over - the emulator stays visible
+  and active in fullscreen instead of going black or hidden.
 - **Drag-and-drop APK install:** drop an `.apk` file from Explorer onto the VEXORA window while
   the engine is running; it runs `adb install -r <dropped file>` and reports the result as a
   toast and a log line. Any other dropped file shows a hint toast.
@@ -214,13 +221,14 @@ start), **SAVE & RESTART ENGINE** restarts a running engine with the new RAM / c
 | **Left mouse button** | fire tap at the FIRE control while aiming |
 | **Space, Shift, R, 1, 2, 3, 4, Tab** | custom tap keys at their overlay coordinates |
 
-Press **F1** (or the toolbar keyboard button) to open the BlueStacks-style keymapping editor
-as a dark floating panel over the dimmed viewport. While the editor is open the emulator child
-window is hidden so the overlay takes input.
+Press **F1** (or the toolbar keyboard button) to open the MSI App Player 5 / BlueStacks 5-style
+keymapping editor as a dark graphite floating panel over the dimmed viewport. While the editor
+is open the emulator child window is hidden so the overlay takes input.
 
-- **Floating panel:** rounded `#12151C` card with shadow, subtle border, faint grid and a
-  64 px `#15181F` header strip with orange accent line and orange **KEYMAP EDITOR** mark.
-- **Draggable controls:** left-drag the orange WASD D-pad circle (with W/A/S/D keycaps), the
+- **Floating panel:** rounded `#13161D` card with shadow, subtle border, faint grid, soft
+  blue/red corner wash, a red top-edge highlight and a 64 px `#171B24` header strip with MSI
+  red (`#FF2D3F`) accent line, active items and **KEYMAP EDITOR** mark.
+- **Draggable controls:** left-drag the blue WASD D-pad circle (with W/A/S/D keycaps), the
   blue right-click aim zone (corner brackets, center crosshair, `RMB AIM ZONE` chip), the red
   fire button (`LMB FIRE`) or any blue tap key (`SPACE`, `SHIFT`, `R`, `TAB`, `1`-`4`).
 - **Mouse wheel** over a control resizes it (d-pad radius, aim zone extents, tap/fire radius).
@@ -267,7 +275,7 @@ src/
   main_window.cpp       borderless Win32 window, D3D11 swapchain, F11/Esc fullscreen, APK drop, ImGui loop
   app.h / app.cpp       shared state, actions (APK, screenshot, rotate, shake, fullscreen), frame composition
   sidebar.cpp           top bar, right toolbar, status bar, log drawer, settings modal
-  overlay_ui.cpp        floating keymap editor panel (BlueStacks chips, tooltips, drag, wheel, sliders, save)
+  overlay_ui.cpp        floating keymap editor panel (MSI App Player 5 / BlueStacks chips, tooltips, drag, wheel, sliders, save)
   ui_theme.h / ui_theme.cpp   dark theme, fonts, vector icon set, buttons, pills
   emulator_host.*       emulator spawning, window reparenting, boot detection, shutdown
   touch_injector.*      persistent sendevent multitouch bridge + input fallback
