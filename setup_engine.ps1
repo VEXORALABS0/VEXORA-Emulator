@@ -1,6 +1,7 @@
 param(
     [switch]$SkipSdk,
-    [switch]$SkipImGui
+    [switch]$SkipImGui,
+    [switch]$FactoryReset
 )
 
 # VEXORA-Emulator - Android SDK engine bootstrap (Windows PowerShell 5.1 compatible)
@@ -156,6 +157,48 @@ function Get-AvdHome {
     return $avdHome
 }
 
+function Disable-VendorForceEncrypt {
+    param([string]$ImagePath)
+
+    # The android-28 emulator /vendor/etc/fstab.ranchu forces full-disk
+    # encryption with its key footer on /dev/block/vdd (encryptionkey.img).
+    # An interrupted first-boot encryption leaves CRYPT_INCONSISTENT_STATE in
+    # that footer, so vold drops to CryptKeeper ("Encryption unsuccessful") on
+    # every later boot even after userdata is wiped. Remove the forceencrypt
+    # flag from the ext4 vendor image by overwriting ",forceencrypt=/dev/block/vdd"
+    # with spaces (identical byte length keeps all ext4 metadata intact).
+    if (-not (Test-Path -LiteralPath $ImagePath)) { return $false }
+
+    $token = ',forceencrypt=/dev/block/vdd'
+    $chunkSize = 4194304
+    $fs = [System.IO.File]::Open($ImagePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::Read)
+    try {
+        $buf = New-Object byte[] $chunkSize
+        $tail = ''
+        $base = [long]0
+        while (($read = $fs.Read($buf, 0, $buf.Length)) -gt 0) {
+            $text = [System.Text.Encoding]::ASCII.GetString($buf, 0, $read)
+            $combined = $tail + $text
+            $idx = $combined.IndexOf($token)
+            if ($idx -ge 0) {
+                $offset = $base - $tail.Length + $idx
+                $fs.Seek($offset, [System.IO.SeekOrigin]::Begin) | Out-Null
+                $pad = New-Object byte[] $token.Length
+                for ($i = 0; $i -lt $pad.Length; $i++) { $pad[$i] = 0x20 }
+                $fs.Write($pad, 0, $pad.Length)
+                $fs.Flush()
+                return $true
+            }
+            $base += $read
+            $keep = [Math]::Min($token.Length - 1, $combined.Length)
+            $tail = $combined.Substring($combined.Length - $keep)
+        }
+        return $false
+    } finally {
+        $fs.Close()
+    }
+}
+
 try {
     New-Item -ItemType Directory -Path $Engine -Force | Out-Null
 
@@ -226,6 +269,17 @@ try {
             Write-Host '[step 2] installing platform-tools, emulator, system-images;android-28;default;x86_64'
             Invoke-Tool -Exe $SdkManager -Arguments @("--sdk_root=$Engine", 'platform-tools', 'emulator', $SysImagePackage) -StdinText $yText
         }
+
+        # Strip forced FDE from the ranchu fstab so /data always boots straight
+        # to the launcher and can never stick in the CryptKeeper state.
+        $vendorImg = Join-Path $SysImageDir 'vendor.img'
+        if (Test-Path -LiteralPath $vendorImg) {
+            if (Disable-VendorForceEncrypt -ImagePath $vendorImg) {
+                Write-Host "[step 2] removed forceencrypt from vendor fstab: $vendorImg"
+            } else {
+                Write-Host "[step 2] vendor fstab already unencrypted: $vendorImg"
+            }
+        }
     }
 
     # ------------------------------------------------------------------
@@ -288,6 +342,118 @@ try {
         [string[]]$outLines = $lines.ToArray()
         [System.IO.File]::WriteAllLines($configPath, $outLines, $utf8NoBom)
         Write-Host "[step 3] patched: $configPath"
+    }
+
+    # ------------------------------------------------------------------
+    # Step 3b - First-boot data partition warmup (fixes CryptKeeper loop)
+    # ------------------------------------------------------------------
+    # AOSP android-28 x86_64 runs first-boot full-disk encryption on the data
+    # partition (~60s). Killing the emulator before that finishes, or a partial
+    # userdata/encryptionkey pair, sends Android into CryptKeeper
+    # ("Encryption unsuccessful"). Let one cold headless boot complete here so
+    # every later launch boots straight into the launcher.
+    if ($SkipSdk) {
+        Write-Host '[step 3b] skipped (-SkipSdk)'
+    } elseif (-not (Test-Path -LiteralPath (Join-Path $Engine 'emulator\emulator.exe'))) {
+        Write-Host '[step 3b] skipped (emulator not installed)'
+    } else {
+        $AvdHome = Get-AvdHome
+        $AvdDir = Join-Path $AvdHome 'Vexora_VM.avd'
+        $adbWarm = Join-Path $Engine 'platform-tools\adb.exe'
+        $emuWarm = Join-Path $Engine 'emulator\emulator.exe'
+
+        function Remove-AvdUserdata {
+            param([string]$Dir)
+            foreach ($pattern in @('userdata-qemu.img*', 'encryptionkey.img*', 'cache.img*', '*.lock')) {
+                Get-ChildItem -LiteralPath $Dir -Filter $pattern -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                    Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+                }
+            }
+            $snap = Join-Path $Dir 'snapshots'
+            if (Test-Path -LiteralPath $snap) {
+                Remove-Item -LiteralPath $snap -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        function Stop-WarmupEmulator {
+            param([System.Diagnostics.Process]$Process)
+            if ($Process -and -not $Process.HasExited) {
+                try { & $adbWarm emu kill 2>$null | Out-Null } catch { }
+                for ($w = 0; $w -lt 20; $w++) {
+                    Start-Sleep -Milliseconds 500
+                    if ($Process.HasExited) { break }
+                }
+                if (-not $Process.HasExited) {
+                    try { $Process.Kill() } catch { }
+                    Start-Sleep -Seconds 2
+                }
+            }
+        }
+
+        function Invoke-AvdWarmup {
+            $outLog = Join-Path $Env:TEMP 'vexora_avd_warmup.out.log'
+            $errLog = Join-Path $Env:TEMP 'vexora_avd_warmup.err.log'
+            $emuArgs = @('-avd', 'Vexora_VM', '-gpu', 'angle_indirect', '-no-boot-anim',
+                         '-no-snapshot-load', '-no-snapshot-save', '-memory', '1536', '-cores', '2',
+                         '-no-metrics', '-feature', '-EncryptUserData', '-no-window')
+            $proc = Start-Process -FilePath $emuWarm -ArgumentList $emuArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+            $deadline = (Get-Date).AddSeconds(260)
+            $ok = $false
+            $lastFocus = ''
+            while ((Get-Date) -lt $deadline) {
+                Start-Sleep -Seconds 3
+                if ($proc.HasExited) { break }
+                $boot = ''
+                try { $boot = ([string](& $adbWarm -s emulator-5554 shell getprop sys.boot_completed 2>$null)).Trim() } catch { }
+                if ($boot -eq '1') {
+                    try {
+                        $winDump = & $adbWarm -s emulator-5554 shell dumpsys window 2>$null
+                        $focusMatch = $winDump | Select-String -Pattern 'mCurrentFocus' | Select-Object -First 1
+                        if ($focusMatch) { $lastFocus = ([string]$focusMatch.Line).Trim() }
+                    } catch { }
+                    if ($lastFocus -and ($lastFocus -notmatch 'CryptKeeper')) {
+                        $ok = $true
+                        break
+                    }
+                }
+            }
+            Stop-WarmupEmulator -Process $proc
+            return $ok
+        }
+
+        $haveData = (Test-Path -LiteralPath (Join-Path $AvdDir 'userdata-qemu.img')) -and
+                    (Test-Path -LiteralPath (Join-Path $AvdDir 'encryptionkey.img')) -and
+                    (Test-Path -LiteralPath (Join-Path $AvdDir 'bootcompleted.ini'))
+        if ($FactoryReset) {
+            Write-Host '[step 3b] factory reset: wiping AVD userdata before warmup'
+            Remove-AvdUserdata -Dir $AvdDir
+            $haveData = $false
+        }
+
+        $warmed = $false
+        if ($haveData) {
+            Write-Host '[step 3b] AVD userdata already initialized - skipping first-boot warmup'
+            $warmed = $true
+        } else {
+            for ($attempt = 1; $attempt -le 2 -and -not $warmed; $attempt++) {
+                Write-Host "[step 3b] warming up AVD first boot (pass $attempt/2, headless, up to ~4 min)"
+                if (Invoke-AvdWarmup) {
+                    $warmed = $true
+                } else {
+                    Write-Host '[step 3b] first boot did not reach the launcher - wiping userdata and retrying'
+                    Stop-Process -Name 'qemu-system-x86_64*' -Force -ErrorAction SilentlyContinue
+                    Stop-Process -Name 'emulator' -Force -ErrorAction SilentlyContinue
+                    try { & $adbWarm kill-server 2>$null | Out-Null } catch { }
+                    Start-Sleep -Seconds 2
+                    Remove-AvdUserdata -Dir $AvdDir
+                }
+            }
+        }
+        if ($warmed) {
+            Write-Host '[step 3b] AVD ready (userdata initialized, boots to launcher)'
+        } else {
+            Write-Host '[step 3b] warning: warmup did not confirm the launcher - rerun with -FactoryReset'
+        }
     }
 
     # ------------------------------------------------------------------

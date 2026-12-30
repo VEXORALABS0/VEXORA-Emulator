@@ -317,7 +317,6 @@ bool PatchAvdConfig(const std::string& avdName, const AppConfig& cfg, std::strin
   updates.emplace_back("hw.gpu.mode", gpuMode);
   updates.emplace_back("hw.keyboard", "yes");
   updates.emplace_back("hw.mainKeys", "yes");
-  updates.emplace_back("disk.dataPartition.size", "4096M");
   updates.emplace_back("showDeviceFrame", "no");
   updates.emplace_back("skin.dynamic", "yes");
   updates.emplace_back("skin.name", FormatString("%dx%d", cfg.width, cfg.height));
@@ -327,6 +326,7 @@ bool PatchAvdConfig(const std::string& avdName, const AppConfig& cfg, std::strin
 
   std::vector<bool> seen(updates.size(), false);
   std::vector<std::string> outLines;
+  bool hasDataSize = false;
 
   size_t start = 0;
   while (start < text.size()) {
@@ -353,6 +353,21 @@ bool PatchAvdConfig(const std::string& avdName, const AppConfig& cfg, std::strin
     // unsuccessful" screen on the next boot. Keep userdata in the AVD folder.
     if (key == "disk.dataPartition.path") continue;
 
+    // Never shrink or resize an existing data partition on launch: the emulator
+    // normalizes the size itself on first boot, and rewriting this key on every
+    // start risks breaking the encrypted userdata pairing. Only seed 4096M when
+    // the key is absent or empty.
+    if (key == "disk.dataPartition.size") {
+      const std::string value = Trim(line.substr(eq + 1));
+      if (value.empty()) {
+        outLines.push_back("disk.dataPartition.size=4096M");
+      } else {
+        outLines.push_back(line);
+      }
+      hasDataSize = true;
+      continue;
+    }
+
     bool replaced = false;
     for (size_t i = 0; i < updates.size(); ++i) {
       if (updates[i].first == key) {
@@ -368,6 +383,7 @@ bool PatchAvdConfig(const std::string& avdName, const AppConfig& cfg, std::strin
   for (size_t i = 0; i < updates.size(); ++i) {
     if (!seen[i]) outLines.push_back(updates[i].first + "=" + updates[i].second);
   }
+  if (!hasDataSize) outLines.push_back("disk.dataPartition.size=4096M");
 
   std::string out;
   out.reserve(text.size() + 512);

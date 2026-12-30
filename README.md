@@ -63,9 +63,23 @@ The script performs four steps:
    Dropping that line keeps `userdata-qemu.img` and `encryptionkey.img` together inside the
    AVD directory, so the guest boots cleanly every time. VEXORA applies the same removal in
    `PatchAvdConfig` before every engine launch.
+
+   **First-boot warmup (the "Encryption unsuccessful" fix):** AOSP android-28 x86_64 runs
+   full-disk encryption on first boot (~60 seconds). If the emulator is killed before that
+   finishes, or `userdata-qemu.img` / `encryptionkey.img` get out of sync, Android boots into
+   `CryptKeeper` with **"Encryption unsuccessful"**. After patching the AVD, `setup_engine.ps1`
+   starts one headless cold boot (`-no-window`, no snapshots), waits until `sys.boot_completed=1`
+   and the focused window is no longer `CryptKeeper` (up to 240s), then shuts the emulator down
+   cleanly with `adb emu kill`. If the first pass fails it wipes `userdata-qemu.img*`,
+   `encryptionkey.img*`, `cache.img*`, locks and `snapshots/`, and retries once. On later runs,
+   an already-warmed AVD (`userdata-qemu.img` + `encryptionkey.img` + `bootcompleted.ini`) skips
+   the warmup. Pass **`-FactoryReset`** to wipe the data partition and redo the warmup on demand.
+   `PatchAvdConfig` also preserves an existing `disk.dataPartition.size` (only seeding `4096M`
+   when the key is missing), so launches never resize the encrypted data partition.
 4. **Dear ImGui v1.91.9b** - Win32 + DirectX 11 backends fetched into `third_party\imgui\`.
 
-Optional switches: `-SkipSdk` (skip steps 1-3) and `-SkipImGui` (skip step 4). The script is
+Optional switches: `-SkipSdk` (skip steps 1-3), `-SkipImGui` (skip step 4) and `-FactoryReset`
+(wipe the AVD data partition and re-run the first-boot warmup). The script is
 re-runnable and skips work that is already complete (cached downloads included). Progress is
 printed to the console; when run via a background job you can redirect it to `engine\setup.log`.
 
@@ -331,9 +345,12 @@ out when the executable is missing.
 - **"engine not installed" on the standby card:** run `setup_engine.ps1` from the project root,
   or place `engine\` beside `Vexora.exe`, then click **RE-CHECK ENGINE**.
 - **Android shows "Encryption unsuccessful":** confirm the AVD `config.ini` has no
-  `disk.dataPartition.path=` line (VEXORA and `setup_engine.ps1` remove it). If the screen still
-  appears on an older AVD, stop the emulator, delete `userdata-qemu.img*` and `encryptionkey.img`
-  inside `%USERPROFILE%\.android\avd\Vexora_VM.avd\`, and start the engine again.
+  `disk.dataPartition.path=` line (VEXORA and `setup_engine.ps1` remove it). If the screen
+  appears on an older AVD, stop the emulator, run `setup_engine.ps1 -FactoryReset` (it wipes
+  `userdata-qemu.img*`, `encryptionkey.img*`, `cache.img*` and `snapshots/`, then performs the
+  headless first-boot warmup until the launcher is reached), and start VEXORA again. Never close
+  VEXORA/emulator during the initial ~60s encryption pass; the warmup in `setup_engine.ps1`
+  handles it once so later launches boot straight to the launcher.
 - **Emulator fails to launch:** check `logs\vexora.log`; verify hardware virtualization is on and
   test manually with `engine\emulator\emulator.exe -avd Vexora_VM -gpu angle_indirect`. If ANGLE
   misbehaves on an old GPU, set `config.json` `"gpuMode"` to `"swiftshader_indirect"`.

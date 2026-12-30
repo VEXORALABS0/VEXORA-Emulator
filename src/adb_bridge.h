@@ -1,6 +1,7 @@
 // VEXORA Emulator - ADB command bridge with a background worker queue.
 #pragma once
 #include "common.h"
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -52,6 +53,9 @@ class AdbBridge {
   std::condition_variable cv_;
   std::deque<std::function<void()>> jobs_;
   bool stop_ = false;
+  // True while the worker is inside a job (which may be a blocking adb call up
+  // to its timeout). Stop() uses it to avoid hanging app shutdown.
+  std::atomic<bool> workerBusy_{false};
 };
 
 }  // namespace vx

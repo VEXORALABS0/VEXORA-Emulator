@@ -34,7 +34,15 @@ void AdbBridge::Stop() {
       // Stop() called from inside a queued job: detach and let WorkerLoop exit.
       worker_.detach();
     } else {
-      worker_.join();
+      // A queued job may be blocked in an adb call (up to 15s while a device is
+      // booting or going offline). Never hang shutdown on it: give it a short
+      // grace window, then detach so the process can exit promptly.
+      for (int i = 0; i < 40 && workerBusy_.load(); ++i) SleepMs(50);
+      if (workerBusy_.load()) {
+        worker_.detach();
+      } else {
+        worker_.join();
+      }
     }
   }
   std::lock_guard<std::mutex> lock(mu_);
@@ -116,12 +124,14 @@ void AdbBridge::WorkerLoop() {
       if (stop_) break;
       job = std::move(jobs_.front());
       jobs_.pop_front();
+      workerBusy_.store(true);
     }
     try {
       job();
     } catch (...) {
       // A failing callback must not take down the worker thread.
     }
+    workerBusy_.store(false);
   }
 }
 
