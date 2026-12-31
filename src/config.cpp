@@ -191,6 +191,9 @@ AppConfig AppConfig::Defaults() {
   c.viewportCropRight = 0;
   c.viewportCropTop = 0;
   c.rootTouchInjection = true;
+  c.vsync = true;
+  c.showFps = true;
+  c.highFrameRate = false;
   return c;
 }
 
@@ -219,6 +222,9 @@ bool AppConfig::Load(const std::string& path, AppConfig& out) {
   c.viewportCropTop =
       static_cast<int>(root.Num("viewportCropTop", static_cast<double>(c.viewportCropTop)));
   c.rootTouchInjection = root.Bool("rootTouchInjection", c.rootTouchInjection);
+  c.vsync = root.Bool("vsync", c.vsync);
+  c.showFps = root.Bool("showFps", c.showFps);
+  c.highFrameRate = root.Bool("highFrameRate", c.highFrameRate);
 
   out = std::move(c);
   return true;
@@ -237,6 +243,9 @@ bool AppConfig::Save(const std::string& path) const {
   root.Set("viewportCropRight", json::Value::MakeNumber(static_cast<double>(viewportCropRight)));
   root.Set("viewportCropTop", json::Value::MakeNumber(static_cast<double>(viewportCropTop)));
   root.Set("rootTouchInjection", json::Value::MakeBool(rootTouchInjection));
+  root.Set("vsync", json::Value::MakeBool(vsync));
+  root.Set("showFps", json::Value::MakeBool(showFps));
+  root.Set("highFrameRate", json::Value::MakeBool(highFrameRate));
 
   EnsureParentDir(path);
   return WriteTextFile(path, root.Dump());

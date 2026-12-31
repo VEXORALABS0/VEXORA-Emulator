@@ -178,34 +178,53 @@ runtime (no image assets).
   | rotate | Rotate Screen - locks auto-rotate off and cycles `user_rotation` 0 -> 1 -> 2 -> 3 (0/90/180/270) |
   | shake | Shake Device - `adb emu sensor set acceleration` pulse sequence |
   | document icon | Activity log drawer (last 500 lines, also written to `logs\vexora.log`) |
-  | gear | Settings modal |
+  | gear | Settings page (BlueStacks 5-style full-window panel) |
   | back / home / recents | Android navigation: `keyevent 4` / `3` / `187` |
 
 - **Status bar:** engine state dot, latest log line, active keymap profile, touch injection mode,
   shortcut hints.
 - **Fullscreen:** press **F11** (or the title-bar / toolbar fullscreen button) to toggle borderless
   monitor fullscreen; **Esc** leaves fullscreen. Entering fullscreen closes the keymap overlay,
-  settings modal and log drawer. The `WS_CLIPCHILDREN` window style is preserved when switching
+  settings page and log drawer. The `WS_CLIPCHILDREN` window style is preserved when switching
   styles so the embedded emulator child window is never painted over - the emulator stays visible
   and active in fullscreen instead of going black or hidden.
 - **Drag-and-drop APK install:** drop an `.apk` file from Explorer onto the VEXORA window while
   the engine is running; it runs `adb install -r <dropped file>` and reports the result as a
   toast and a log line. Any other dropped file shows a hint toast.
 
-### Settings modal
+### Settings page
 
-Changes are stored in `config.json` next to `Vexora.exe` and applied to the AVD `config.ini`
-when saved.
+The gear button (right toolbar or top bar) opens a BlueStacks 5-style **full-window Settings
+page** over a dark navy backdrop, with a left tab rail and a content area:
 
-- **Memory:** 1 GB / 1.5 GB / 2 GB -> `hw.ramSize`
-- **CPU cores:** 1 / 2 / 4 -> `hw.cpu.ncore`
-- **Resolution:** 960x540 / 1280x720 -> AVD skin (`hw.lcd.*`, `skin.name`, density 240 or 320)
-- **FPS cap:** 30 / 60 / 120 / Uncapped -> shell presentation pacing
-- **Viewport crop:** right / top pixels of the reparented emulator window to clip away
-- **Root touch injection:** try `adb root` + `sendevent` evdev multitouch; off = `input` fallback
+| tab | contents |
+| --- | --- |
+| **Performance** | CPU cores dropdown (1 / 2 / 4), Memory dropdown (1 GB / 1.5 GB / 2 GB), frame-rate slider (1-60, up to 120), **Enable high frame rate** toggle, **Enable VSync** toggle, **Display FPS during gameplay** toggle |
+| **Display** | resolution (960x540 / 1280x720), FPS cap / display options |
+| **Graphics** | GPU mode (`angle_indirect` / `swiftshader_indirect`) and renderer notes |
+| **Preferences** | viewport crop right / top (px of reparented emulator chrome to clip), root touch injection (`adb root` + `sendevent` evdev multitouch; off = `input` fallback) |
+| **Device settings** | AVD name / device profile info |
+| **Advanced** | engine paths, AVD config patch status, diagnostics |
+| **About** | VEXORA version, engine / Android image info, footprint notes |
 
-Buttons: **CANCEL** closes without saving, **SAVE** writes settings (applied on next engine
-start), **SAVE & RESTART ENGINE** restarts a running engine with the new RAM / cores / resolution.
+The footer carries **Save changes** (plus save & restart / cancel where shown). Saved values are
+written to `config.json` next to `Vexora.exe` and applied to the AVD `config.ini` (RAM, cores,
+resolution, GPU mode); a running engine can be restarted with the new values.
+
+`config.json` keys (defaults in parentheses):
+
+| key | type | default | effect |
+| --- | --- | --- | --- |
+| `vsync` | bool | `true` | DXGI swap-chain sync interval in `Present()` (on = 1, off = 0, uncapped/burst-friendly) |
+| `showFps` | bool | `true` | show the live FPS pill / counter during gameplay |
+| `highFrameRate` | bool | `false` | allow frame rates above 60 up to 120 in the frame-rate slider |
+| `fpsCap` | int | `60` | shell presentation pacing cap (0 = uncapped) |
+| `ramMb` / `cores` | int | `1536` / `2` | AVD `hw.ramSize` / `hw.cpu.ncore` |
+| `width` / `height` | int | `1280` / `720` | AVD LCD size and skin |
+| `gpuMode` | string | `angle_indirect` | emulator `-gpu` mode |
+| `rootTouchInjection` | bool | `true` | allow `adb root` + `sendevent` injection (off = `input` fallback) |
+| `viewportCropRight` / `viewportCropTop` | int | `0` / `0` | clip emulator chrome in px |
+| `avdName` / `keymapProfile` | string | `Vexora_VM` / `default_fps` | AVD + keymap profile names |
 
 ---
 
@@ -274,7 +293,7 @@ src/
   main.cpp              wWinMain entry
   main_window.cpp       borderless Win32 window, D3D11 swapchain, F11/Esc fullscreen, APK drop, ImGui loop
   app.h / app.cpp       shared state, actions (APK, screenshot, rotate, shake, fullscreen), frame composition
-  sidebar.cpp           top bar, right toolbar, status bar, log drawer, settings modal
+  sidebar.cpp           top bar, right toolbar, status bar, log drawer, full-window Settings page
   overlay_ui.cpp        floating keymap editor panel (MSI App Player 5 / BlueStacks chips, tooltips, drag, wheel, sliders, save)
   ui_theme.h / ui_theme.cpp   dark theme, fonts, vector icon set, buttons, pills
   emulator_host.*       emulator spawning, window reparenting, boot detection, shutdown

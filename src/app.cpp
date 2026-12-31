@@ -133,6 +133,9 @@ bool App::Init(HWND window, HINSTANCE inst) {
 
   config = AppConfig::Defaults();
   AppConfig::Load(configPath, config);
+  if (!config.highFrameRate && config.fpsCap > 60) config.fpsCap = 60;
+  if (config.fpsCap < 1) config.fpsCap = 60;
+  if (config.fpsCap > 120) config.fpsCap = 120;
   draftConfig = config;
 
   std::string profilePath = JoinPath(profilesDir, config.keymapProfile + ".json");
@@ -393,6 +396,9 @@ void App::RestartEngine() {
 }
 
 void App::ApplySettings(bool restart) {
+  if (!draftConfig.highFrameRate && draftConfig.fpsCap > 60) draftConfig.fpsCap = 60;
+  if (draftConfig.fpsCap < 1) draftConfig.fpsCap = 60;
+  if (draftConfig.fpsCap > 120) draftConfig.fpsCap = 120;
   config = draftConfig;
   SaveConfig();
   std::string err;

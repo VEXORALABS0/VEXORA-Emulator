@@ -211,16 +211,18 @@ void DrawTopBar(App& app) {
     ImVec2 ts = fontBold->CalcTextSizeA(chipFont, FLT_MAX, 0.0f, t.c_str());
     return chipPad + chipDot + ts.x + chipPad;
   };
+  const bool showFpsChip = app.config.showFps;
   const float wFps = chipWidth(fpsText);
   const float wRam = chipWidth(ramText);
   const float chipGap = 6.0f;
   const float chipsRight = fsX - 12.0f;
   const float ramX = chipsRight - wRam;
-  const float fpsX = ramX - chipGap - wFps;
+  const float fpsX = showFpsChip ? (ramX - chipGap - wFps) : ramX;
   const float chipY = cy - chipH * 0.5f;
   const float targetFps = app.config.fpsCap > 0 ? static_cast<float>(app.config.fpsCap) : 20.0f;
   const ImU32 fpsDot = app.fps >= targetFps - 4.0f ? theme::kGreen : theme::kWarn;
-  const bool showChips = fpsX > tabX + tabW + 28.0f;
+  const float chipsLeftX = showFpsChip ? fpsX : ramX;
+  const bool showChips = chipsLeftX > tabX + tabW + 28.0f;
   if (showChips) {
     auto drawChip = [&](float cx, float cw, const std::string& text, ImU32 dotCol) {
       dl->AddRectFilled(ImVec2(cx, chipY), ImVec2(cx + cw, chipY + chipH), kChipBg, 6.0f);
@@ -231,13 +233,13 @@ void DrawTopBar(App& app) {
       dl->AddText(fontBold, chipFont, ImVec2(cx + chipPad + chipDot, cy - ts.y * 0.5f),
                   theme::WithAlpha(theme::kTextDim, 235), text.c_str());
     };
-    drawChip(fpsX, wFps, fpsText, fpsDot);
+    if (showFpsChip) drawChip(fpsX, wFps, fpsText, fpsDot);
     drawChip(ramX, wRam, ramText, theme::WithAlpha(theme::kBlue, 220));
   }
 
   // Status line, clipped between the tab and the right-side controls.
   const float statusX = tabX + tabW + 12.0f;
-  const float statusMaxX = (showChips ? fpsX : fsX) - 14.0f;
+  const float statusMaxX = (showChips ? chipsLeftX : fsX) - 14.0f;
   if (statusMaxX - statusX > 40.0f) {
     const float fs = 11.5f;
     ImVec2 charSz = fontMono->CalcTextSizeA(fs, FLT_MAX, 0.0f, "M");
@@ -494,362 +496,448 @@ void DrawLogDrawer(App& app) {
   dl->PopClipRect();
 }
 
+namespace {
+
+// BlueStacks 5 Settings page palette: flat navy backdrop, muted labels, blue accents.
+constexpr ImU32 kNavyBg = IM_COL32(0x1E, 0x22, 0x35, 255);
+constexpr ImU32 kNavyField = IM_COL32(0x1A, 0x1F, 0x35, 255);
+constexpr ImU32 kNavyFieldHover = IM_COL32(0x23, 0x29, 0x46, 255);
+constexpr ImU32 kNavyBorder = IM_COL32(0x3A, 0x45, 0x68, 255);
+constexpr ImU32 kNavyLine = IM_COL32(0x2B, 0x33, 0x52, 255);
+constexpr ImU32 kNavyText = IM_COL32(0xEC, 0xEF, 0xF7, 255);
+constexpr ImU32 kNavyLabel = IM_COL32(0xD5, 0xDB, 0xEE, 255);
+constexpr ImU32 kNavyDim = IM_COL32(0x9A, 0xA3, 0xBE, 255);
+constexpr ImU32 kNavyFaint = IM_COL32(0x76, 0x80, 0xA2, 255);
+constexpr ImU32 kNavyBlue = IM_COL32(0x2F, 0x8F, 0xFF, 255);
+constexpr ImU32 kNavyTrackOff = IM_COL32(0x3A, 0x45, 0x68, 255);
+constexpr ImU32 kNavyButton = IM_COL32(0x1F, 0x6F, 0xE0, 255);
+constexpr ImU32 kNavyButtonHover = IM_COL32(0x2F, 0x80, 0xED, 255);
+constexpr ImU32 kNavyButtonActive = IM_COL32(0x1A, 0x5F, 0xC4, 255);
+constexpr ImU32 kNavyToggleOff = IM_COL32(0x2A, 0x30, 0x50, 255);
+
+bool NavyDropdown(const char* id, ImVec2 pos, float w, float h, const char* current,
+                  const char* const* items, int count, int* index) {
+  ImGui::SetCursorScreenPos(pos);
+  ImGui::PushID(id);
+  const bool clicked = ImGui::InvisibleButton("##dd", ImVec2(w, h));
+  const bool hov = ImGui::IsItemHovered();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), hov ? kNavyFieldHover : kNavyField, 4.0f);
+  dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h), hov ? kNavyBlue : kNavyBorder, 4.0f, 0, 1.0f);
+  ImFont* f = theme::FontUi();
+  ImVec2 ts = f->CalcTextSizeA(13.0f, FLT_MAX, 0.0f, current);
+  dl->AddText(f, 13.0f, ImVec2(pos.x + 12.0f, pos.y + (h - ts.y) * 0.5f), kNavyText, current);
+  theme::DrawIcon(dl, theme::Icon::ChevronDown, ImVec2(pos.x + w - 16.0f, pos.y + h * 0.5f), 10.0f,
+                  kNavyDim, 1.5f);
+  if (clicked) ImGui::OpenPopup("##ddpop");
+  bool changed = false;
+  ImGui::SetNextWindowPos(ImVec2(pos.x, pos.y + h + 4.0f));
+  ImGui::SetNextWindowSize(ImVec2(w, 0.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 2.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 4.0f);
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, theme::ToVec4(kNavyField));
+  ImGui::PushStyleColor(ImGuiCol_Border, theme::ToVec4(kNavyBorder));
+  ImGui::PushStyleColor(ImGuiCol_Header, theme::ToVec4(IM_COL32(0x2A, 0x35, 0x5A, 255)));
+  ImGui::PushStyleColor(ImGuiCol_HeaderHovered, theme::ToVec4(IM_COL32(0x2F, 0x4A, 0x7A, 255)));
+  ImGui::PushStyleColor(ImGuiCol_HeaderActive, theme::ToVec4(IM_COL32(0x2F, 0x5F, 0xA8, 255)));
+  ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(kNavyText));
+  if (ImGui::BeginPopup("##ddpop")) {
+    for (int i = 0; i < count; ++i) {
+      const bool sel = (i == *index);
+      ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(sel ? kNavyBlue : kNavyText));
+      if (ImGui::Selectable(items[i], sel, 0, ImVec2(w - 8.0f, 28.0f))) {
+        *index = i;
+        changed = true;
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::PopStyleColor();
+    }
+    ImGui::EndPopup();
+  }
+  ImGui::PopStyleColor(6);
+  ImGui::PopStyleVar(3);
+  ImGui::PopID();
+  return changed;
+}
+
+bool NavyToggle(const char* id, ImVec2 pos, bool* value) {
+  const float w = 36.0f;
+  const float h = 18.0f;
+  ImGui::SetCursorScreenPos(pos);
+  ImGui::PushID(id);
+  const bool clicked = ImGui::InvisibleButton("##tg", ImVec2(w, h));
+  ImGui::PopID();
+  const bool hov = ImGui::IsItemHovered();
+  if (clicked) *value = !*value;
+  const bool on = *value;
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImU32 track = on ? (hov ? IM_COL32(0x4A, 0xA2, 0xFF, 255) : kNavyBlue)
+                         : (hov ? IM_COL32(0x36, 0x3E, 0x66, 255) : kNavyToggleOff);
+  dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), track, h * 0.5f);
+  const float kx = on ? (pos.x + w - 9.0f) : (pos.x + 9.0f);
+  dl->AddCircleFilled(ImVec2(kx, pos.y + h * 0.5f), 6.5f,
+                      on ? IM_COL32(255, 255, 255, 255) : IM_COL32(0xC2, 0xC9, 0xDE, 255), 20);
+  return clicked;
+}
+
+}  // namespace
+
 void DrawSettingsModal(App& app) {
   static int activeTab = 0;
   if (app.showSettings && !ImGui::IsPopupOpen("Settings##vx")) {
     app.draftConfig = app.config;
     activeTab = 0;
+    const int maxFpsOpen = app.draftConfig.highFrameRate ? 120 : 60;
+    if (app.draftConfig.fpsCap < 1) app.draftConfig.fpsCap = 60;
+    if (app.draftConfig.fpsCap > maxFpsOpen) app.draftConfig.fpsCap = maxFpsOpen;
     ImGui::OpenPopup("Settings##vx");
   }
-  ImVec2 center(app.layout.width * 0.5f, app.layout.height * 0.5f);
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(660.0f, 460.0f), ImGuiCond_Appearing);
+
+  const ImVec2 ds = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ds, ImGuiCond_Always);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 8.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 12.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
-  ImGui::PushStyleColor(ImGuiCol_PopupBg, theme::ToVec4(theme::kPanel));
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::ToVec4(theme::kPanel));
-  ImGui::PushStyleColor(ImGuiCol_Border, theme::ToVec4(theme::kBorder));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, theme::ToVec4(kNavyBg));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::ToVec4(kNavyBg));
+  ImGui::PushStyleColor(ImGuiCol_Border, theme::ToVec4(kNavyBorder));
+  ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(kNavyText));
 
   if (ImGui::BeginPopupModal("Settings##vx", nullptr,
                              ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 wp = ImGui::GetWindowPos();
-    const ImVec2 ws = ImGui::GetWindowSize();
-    const float hdrH = 58.0f;
-    const float railW = 154.0f;
-    const float footH = 62.0f;
-    const float bodyTop = wp.y + hdrH;
-    const float bodyH = ws.y - hdrH - footH;
-    const float paneX = wp.x + railW + 22.0f;
-    const float paneRight = wp.x + ws.x - 24.0f;
-    const float paneW = paneRight - paneX;
-
-    // Soft drop shadow behind the dialog.
-    ImDrawList* shadow = ImGui::GetBackgroundDrawList();
-    shadow->AddRectFilled(ImVec2(wp.x - 4.0f, wp.y - 2.0f), ImVec2(wp.x + ws.x + 4.0f, wp.y + ws.y + 8.0f),
-                          IM_COL32(0, 0, 0, 70), 16.0f);
-    shadow->AddRectFilled(ImVec2(wp.x + 2.0f, wp.y + 8.0f), ImVec2(wp.x + ws.x + 2.0f, wp.y + ws.y + 16.0f),
-                          IM_COL32(0, 0, 0, 120), 15.0f);
-
-    // Flat header.
-    dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + hdrH), kTopBarBg, 12.0f);
-    dl->AddRectFilled(ImVec2(wp.x, bodyTop - 12.0f), ImVec2(wp.x + ws.x, bodyTop), kTopBarBg, 0.0f);
-    dl->AddLine(ImVec2(wp.x + 1.0f, bodyTop + 0.5f), ImVec2(wp.x + ws.x - 1.0f, bodyTop + 0.5f),
-                theme::kBorder, 1.0f);
-
-    ImFont* fontTitle = theme::FontTitle();
-    ImFont* fontBold = theme::FontBold();
-    ImFont* fontUi = theme::FontUi();
-    {
-      ImVec2 tsz = fontTitle->CalcTextSizeA(18.0f, FLT_MAX, 0.0f, "SETTINGS");
-      dl->AddRectFilled(ImVec2(wp.x + 22.0f, wp.y + (hdrH - 16.0f) * 0.5f),
-                        ImVec2(wp.x + 25.0f, wp.y + (hdrH + 16.0f) * 0.5f), theme::kOrange, 1.5f);
-      dl->AddText(fontTitle, 18.0f, ImVec2(wp.x + 36.0f, wp.y + (hdrH - tsz.y) * 0.5f), theme::kText,
-                  "SETTINGS");
-      const std::string sub = app.config.avdName + "  -  Android 9 (AOSP)";
-      ImVec2 ssz = fontUi->CalcTextSizeA(12.0f, FLT_MAX, 0.0f, sub.c_str());
-      dl->AddText(fontUi, 12.0f, ImVec2(wp.x + ws.x - 54.0f - ssz.x, wp.y + (hdrH - ssz.y) * 0.5f),
-                  theme::kTextDim, sub.c_str());
-    }
-
-    ImGui::SetCursorScreenPos(ImVec2(wp.x + ws.x - 44.0f, wp.y + (hdrH - 28.0f) * 0.5f));
-    ImGui::PushID(700);
-    bool closeClicked = ImGui::InvisibleButton("##setclose", ImVec2(28.0f, 28.0f));
-    ImGui::PopID();
-    bool closeHovered = ImGui::IsItemHovered();
-    if (closeHovered) {
-      dl->AddRectFilled(ImVec2(wp.x + ws.x - 44.0f, wp.y + (hdrH - 28.0f) * 0.5f),
-                        ImVec2(wp.x + ws.x - 16.0f, wp.y + (hdrH + 28.0f) * 0.5f), theme::kRed, 6.0f);
-    }
-    theme::DrawIcon(dl, theme::Icon::Close, ImVec2(wp.x + ws.x - 30.0f, wp.y + hdrH * 0.5f), 12.0f,
-                    closeHovered ? IM_COL32(255, 255, 255, 255) : theme::kTextDim, 1.6f);
-    if (closeClicked) {
-      app.showSettings = false;
+                                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                                 ImGuiWindowFlags_NoScrollWithMouse |
+                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
+    if (!app.showSettings) {
+      // Esc (or the top bar) closed the page.
       ImGui::CloseCurrentPopup();
-    }
+      ImGui::EndPopup();
+    } else {
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      const ImVec2 wp = ImGui::GetWindowPos();
+      const ImVec2 ws = ImGui::GetWindowSize();
+      dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), kNavyBg);
 
-    // Left category rail.
-    dl->AddRectFilled(ImVec2(wp.x + 1.0f, bodyTop + 1.0f), ImVec2(wp.x + railW, bodyTop + bodyH - 1.0f),
-                      kModalRailBg, 0.0f, ImDrawFlags_RoundCornersBottomLeft);
-    dl->AddLine(ImVec2(wp.x + railW + 0.5f, bodyTop), ImVec2(wp.x + railW + 0.5f, bodyTop + bodyH),
-                theme::kBorder, 1.0f);
+      ImFont* fontTitle = theme::FontTitle();
+      ImFont* fontBold = theme::FontBold();
+      ImFont* fontUi = theme::FontUi();
 
-    struct TabDef {
-      const char* label;
-      theme::Icon icon;
-    };
-    const TabDef tabs[4] = {
-        {"Performance", theme::Icon::Bolt},
-        {"Display", theme::Icon::Monitor},
-        {"Controls", theme::Icon::Keymap},
-        {"About", theme::Icon::Info},
-    };
-    for (int i = 0; i < 4; ++i) {
-      const float ty = bodyTop + 12.0f + i * 42.0f;
-      ImGui::SetCursorScreenPos(ImVec2(wp.x + 6.0f, ty));
-      ImGui::PushID(710 + i);
-      bool clicked = ImGui::InvisibleButton("##tab", ImVec2(railW - 12.0f, 38.0f));
-      ImGui::PopID();
-      const bool hov = ImGui::IsItemHovered();
-      const bool sel = (activeTab == i);
-      if (sel) {
-        dl->AddRectFilled(ImVec2(wp.x + 8.0f, ty), ImVec2(wp.x + railW - 6.0f, ty + 38.0f),
-                          theme::WithAlpha(theme::kPanelAlt, 235), 7.0f);
-        dl->AddRect(ImVec2(wp.x + 8.0f, ty), ImVec2(wp.x + railW - 6.0f, ty + 38.0f),
-                    theme::WithAlpha(theme::kOrange, 90), 7.0f, 0, 1.0f);
-        dl->AddRectFilled(ImVec2(wp.x + 8.0f, ty + 8.0f), ImVec2(wp.x + 11.0f, ty + 30.0f),
-                          theme::kOrange, 1.5f);
-      } else if (hov) {
-        dl->AddRectFilled(ImVec2(wp.x + 8.0f, ty), ImVec2(wp.x + railW - 6.0f, ty + 38.0f),
-                          theme::WithAlpha(theme::kHover, 150), 7.0f);
-      }
-      const ImU32 col = sel ? theme::kText : (hov ? theme::kText : theme::kTextDim);
-      theme::DrawIcon(dl, tabs[i].icon, ImVec2(wp.x + 28.0f, ty + 19.0f), 16.0f,
-                      sel ? theme::kOrange : col, 1.6f);
-      ImVec2 lsz = fontBold->CalcTextSizeA(13.5f, FLT_MAX, 0.0f, tabs[i].label);
-      dl->AddText(fontBold, 13.5f, ImVec2(wp.x + 46.0f, ty + (38.0f - lsz.y) * 0.5f), col,
-                  tabs[i].label);
-      if (clicked) activeTab = i;
-    }
+      // Centered content column like the BlueStacks 5 settings page.
+      const float contentW = std::min(720.0f, std::max(420.0f, ws.x - 160.0f));
+      const float contentX = wp.x + (ws.x - contentW) * 0.5f;
+      const float contentTop = wp.y + std::max(40.0f, ws.y * 0.09f);
+      const float leftW = 190.0f;
+      const float paneX = contentX + leftW;
+      const float paneW = contentW - leftW;
 
-    // Small version stamp at the bottom of the rail.
-    {
-      const char* ver = "VEXORA 1.0";
-      ImVec2 vsz = fontUi->CalcTextSizeA(10.5f, FLT_MAX, 0.0f, ver);
-      dl->AddText(fontUi, 10.5f, ImVec2(wp.x + 24.0f, bodyTop + bodyH - 24.0f),
-                  theme::kTextFaint, ver);
-      (void)vsz;
-    }
-
-    AppConfig& d = app.draftConfig;
-    const float bodyStart = bodyTop + 14.0f;
-    float rowW = paneW;
-
-    // Clean graphite card with a subtle MSI red rail on the left edge.
-    auto CardFrame = [&](ImVec2 p, float h) {
-      dl->AddRectFilled(p, ImVec2(p.x + paneW, p.y + h), theme::WithAlpha(theme::kPanelAlt, 155), 9.0f);
-      dl->AddRect(p, ImVec2(p.x + paneW, p.y + h), theme::WithAlpha(theme::kBorder, 195), 9.0f, 0, 1.0f);
-      dl->AddRectFilled(ImVec2(p.x + 1.0f, p.y + 12.0f), ImVec2(p.x + 3.5f, p.y + h - 12.0f),
-                        theme::kOrange, 1.2f);
-    };
-
-    auto InfoRow = [&](const char* label, const std::string& value, ImU32 valueCol) {
-      const float rowH = 30.0f;
-      ImVec2 p = ImGui::GetCursorScreenPos();
-      dl->AddLine(ImVec2(p.x + 2.0f, p.y + rowH - 0.5f), ImVec2(p.x + rowW - 2.0f, p.y + rowH - 0.5f),
-                  theme::WithAlpha(theme::kBorder, 130), 1.0f);
-      ImVec2 ls = fontUi->CalcTextSizeA(13.5f, FLT_MAX, 0.0f, label);
-      ImVec2 vs = fontUi->CalcTextSizeA(13.5f, FLT_MAX, 0.0f, value.c_str());
-      dl->AddText(fontUi, 13.5f, ImVec2(p.x + 6.0f, p.y + (rowH - ls.y) * 0.5f), theme::kTextDim, label);
-      dl->AddText(fontUi, 13.5f, ImVec2(p.x + rowW - vs.x - 6.0f, p.y + (rowH - vs.y) * 0.5f),
-                  valueCol, value.c_str());
-      ImGui::Dummy(ImVec2(rowW, rowH));
-    };
-
-    if (activeTab == 0) {
-      const float cardH = 86.0f;
-      float y = bodyStart;
-      // MEMORY card.
+      // X close, top-right corner of the page.
       {
-        ImVec2 cp(paneX, y);
-        CardFrame(cp, cardH);
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 16.0f, cp.y + 13.0f));
-        SectionTitle("MEMORY", "guest RAM in MB");
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 16.0f, cp.y + 42.0f));
-        if (ChoiceChip("1 GB", d.ramMb == 1024)) d.ramMb = 1024;
-        ImGui::SameLine();
-        if (ChoiceChip("1.5 GB", d.ramMb == 1536)) d.ramMb = 1536;
-        ImGui::SameLine();
-        if (ChoiceChip("2 GB", d.ramMb == 2048)) d.ramMb = 2048;
+        const float bx = wp.x + ws.x - 52.0f;
+        const float by = wp.y + 12.0f;
+        ImGui::SetCursorScreenPos(ImVec2(bx, by));
+        ImGui::PushID(700);
+        const bool closeClicked = ImGui::InvisibleButton("##setclose", ImVec2(36.0f, 36.0f));
+        ImGui::PopID();
+        const bool closeHovered = ImGui::IsItemHovered();
+        if (closeHovered) {
+          dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + 36.0f, by + 36.0f), theme::kRed, 6.0f);
+        }
+        theme::DrawIcon(dl, theme::Icon::Close, ImVec2(bx + 18.0f, by + 18.0f), 13.0f,
+                        closeHovered ? IM_COL32(255, 255, 255, 255) : kNavyDim, 1.6f);
+        if (closeClicked) {
+          app.showSettings = false;
+          ImGui::CloseCurrentPopup();
+        }
       }
-      y += cardH + 10.0f;
-      // CPU CORES card.
-      {
-        ImVec2 cp(paneX, y);
-        CardFrame(cp, cardH);
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 16.0f, cp.y + 13.0f));
-        SectionTitle("CPU CORES", "virtual cores handed to the engine");
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 16.0f, cp.y + 42.0f));
-        if (ChoiceChip("1", d.cores == 1)) d.cores = 1;
-        ImGui::SameLine();
-        if (ChoiceChip("2", d.cores == 2)) d.cores = 2;
-        ImGui::SameLine();
-        if (ChoiceChip("4", d.cores == 4)) d.cores = 4;
+
+      // Heading.
+      dl->AddText(fontTitle, 22.0f, ImVec2(contentX, contentTop), kNavyText, "Settings");
+
+      // Left tab list: plain text, active white.
+      static const char* kTabLabels[7] = {"Performance", "Display", "Graphics", "Preferences",
+                                          "Device settings", "Advanced", "About"};
+      const float tabsTop = contentTop + 52.0f;
+      for (int i = 0; i < 7; ++i) {
+        const float ty = tabsTop + i * 32.0f;
+        ImGui::SetCursorScreenPos(ImVec2(contentX, ty));
+        ImGui::PushID(710 + i);
+        const bool clicked = ImGui::InvisibleButton("##tab", ImVec2(leftW - 20.0f, 28.0f));
+        ImGui::PopID();
+        const bool hov = ImGui::IsItemHovered();
+        const bool sel = (activeTab == i);
+        const ImU32 col = sel ? kNavyText : (hov ? kNavyLabel : kNavyDim);
+        ImVec2 lsz = fontUi->CalcTextSizeA(13.5f, FLT_MAX, 0.0f, kTabLabels[i]);
+        dl->AddText(fontUi, 13.5f, ImVec2(contentX, ty + (28.0f - lsz.y) * 0.5f), col, kTabLabels[i]);
+        if (clicked) activeTab = i;
       }
-      y += cardH + 10.0f;
-      // FPS CAP card.
-      {
-        ImVec2 cp(paneX, y);
-        CardFrame(cp, cardH);
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 16.0f, cp.y + 13.0f));
-        SectionTitle("FPS CAP", "shell render loop pacing");
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 16.0f, cp.y + 42.0f));
-        if (ChoiceChip("20", d.fpsCap == 20)) d.fpsCap = 20;
-        ImGui::SameLine();
-        if (ChoiceChip("30", d.fpsCap == 30)) d.fpsCap = 30;
-        ImGui::SameLine();
-        if (ChoiceChip("60", d.fpsCap == 60)) d.fpsCap = 60;
-      }
-      y += cardH + 8.0f;
-      ImGui::SetCursorScreenPos(ImVec2(paneX + 4.0f, y));
-      ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(theme::kTextDim));
-      ImGui::TextUnformatted("Applied on the next engine start and written to the AVD config.ini.");
-      ImGui::PopStyleColor();
-    } else if (activeTab == 1) {
-      const float cardH = 86.0f;
-      float y = bodyStart;
-      // RESOLUTION card.
-      {
-        ImVec2 cp(paneX, y);
-        CardFrame(cp, cardH);
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 16.0f, cp.y + 13.0f));
-        SectionTitle("RESOLUTION", "guest display size in landscape");
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 16.0f, cp.y + 42.0f));
-        if (ChoiceChip("960 x 540", d.width == 960 && d.height == 540)) { d.width = 960; d.height = 540; }
-        ImGui::SameLine();
-        if (ChoiceChip("1280 x 720", d.width == 1280 && d.height == 720)) { d.width = 1280; d.height = 720; }
-      }
-      y += cardH + 14.0f;
-      ImGui::SetCursorScreenPos(ImVec2(paneX + 4.0f, y));
-      SectionTitle("GRAPHICS", "GPU translation path");
-      y += 26.0f;
-      {
-        ImVec2 cp(paneX, y);
-        const float rowsH = 8.0f + 4.0f * 30.0f + 8.0f;
-        CardFrame(cp, rowsH);
-        rowW = paneW - 20.0f;
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 10.0f, cp.y + 8.0f));
-        InfoRow("Graphics", "ANGLE / DirectX", theme::kText);
-        InfoRow("hw.gpu.mode", app.config.gpuMode, theme::kBlue);
-        InfoRow("Target", FormatString("%d x %d landscape", d.width, d.height), theme::kText);
-        InfoRow("Writeback", "AVD config.ini + config.json", theme::kTextDim);
-        rowW = paneW;
-      }
-    } else if (activeTab == 2) {
-      const KeymapProfile& prof = app.km.Profile();
-      const std::string sub = FormatString("%d controls bound", static_cast<int>(prof.controls.size()));
-      ImGui::SetCursorScreenPos(ImVec2(paneX + 4.0f, bodyStart));
-      SectionTitle("KEYMAPPING", sub.c_str());
-      float y = bodyStart + 26.0f;
-      {
-        ImVec2 cp(paneX, y);
-        const float rowsH = 8.0f + 4.0f * 30.0f + 8.0f;
-        CardFrame(cp, rowsH);
-        rowW = paneW - 20.0f;
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 10.0f, cp.y + 8.0f));
-        InfoRow("Profile", prof.name, theme::kText);
-        InfoRow("Mouse sensitivity", FormatString("%.2f", prof.mouseSensitivity), theme::kText);
-        InfoRow("D-pad radius", FormatString("%.3f (of height)", prof.dpadRadius), theme::kText);
-        InfoRow("Aim anchor / extents",
+
+      AppConfig& d = app.draftConfig;
+      const float labelW = 128.0f;
+      const float fieldW = std::min(240.0f, paneW - labelW);
+      const float rowH = 34.0f;
+      const float paneTop = contentTop + 52.0f;
+
+      auto RowLabel = [&](float y, const char* text) {
+        ImVec2 ls = fontUi->CalcTextSizeA(13.0f, FLT_MAX, 0.0f, text);
+        dl->AddText(fontUi, 13.0f, ImVec2(paneX, y + (rowH - ls.y) * 0.5f), kNavyDim, text);
+      };
+
+      auto InfoRow = [&](float& y, const char* label, const std::string& value, ImU32 valueCol) {
+        ImVec2 ls = fontUi->CalcTextSizeA(13.0f, FLT_MAX, 0.0f, label);
+        ImVec2 vs = fontUi->CalcTextSizeA(13.0f, FLT_MAX, 0.0f, value.c_str());
+        dl->AddText(fontUi, 13.0f, ImVec2(paneX, y + (rowH - ls.y) * 0.5f), kNavyDim, label);
+        dl->AddText(fontUi, 13.0f, ImVec2(paneX + paneW - vs.x, y + (rowH - vs.y) * 0.5f), valueCol,
+                    value.c_str());
+        dl->AddLine(ImVec2(paneX, y + rowH - 0.5f), ImVec2(paneX + paneW, y + rowH - 0.5f), kNavyLine,
+                    1.0f);
+        y += rowH + 4.0f;
+      };
+
+      auto ToggleRow = [&](float& y, const char* id, const char* label, bool* value) {
+        ImVec2 ls = fontUi->CalcTextSizeA(13.0f, FLT_MAX, 0.0f, label);
+        dl->AddText(fontUi, 13.0f, ImVec2(paneX, y + (22.0f - ls.y) * 0.5f), kNavyLabel, label);
+        NavyToggle(id, ImVec2(paneX + paneW - 36.0f, y + 2.0f), value);
+        y += 34.0f;
+      };
+
+      if (activeTab == 0) {
+        float y = paneTop;
+        // CPU allocation dropdown.
+        RowLabel(y, "CPU allocation");
+        static const char* kCpuLabels[3] = {"Low (1 Core)", "Medium (2 Cores)", "High (4 Cores)"};
+        static const int kCpuValues[3] = {1, 2, 4};
+        int cpuIdx = 0;
+        for (int i = 0; i < 3; ++i) {
+          if (kCpuValues[i] == d.cores) cpuIdx = i;
+        }
+        if (NavyDropdown("cpu", ImVec2(paneX + labelW, y), fieldW, rowH, kCpuLabels[cpuIdx], kCpuLabels,
+                         3, &cpuIdx)) {
+          d.cores = kCpuValues[cpuIdx];
+        }
+        y += 48.0f;
+
+        // Memory allocation dropdown.
+        RowLabel(y, "Memory alloc.");
+        static const char* kMemLabels[3] = {"Low (1 GB)", "Medium (1.5 GB)", "High (2 GB)"};
+        static const int kMemValues[3] = {1024, 1536, 2048};
+        int memIdx = 1;
+        for (int i = 0; i < 3; ++i) {
+          if (kMemValues[i] == d.ramMb) memIdx = i;
+        }
+        if (NavyDropdown("mem", ImVec2(paneX + labelW, y), fieldW, rowH, kMemLabels[memIdx], kMemLabels,
+                         3, &memIdx)) {
+          d.ramMb = kMemValues[memIdx];
+        }
+        y += 56.0f;
+
+        // Frame rate slider (1..60, or up to 120 with high frame rate enabled).
+        const int maxFps = d.highFrameRate ? 120 : 60;
+        if (d.fpsCap < 1) d.fpsCap = 60;
+        if (d.fpsCap > maxFps) d.fpsCap = maxFps;
+        const std::string frLabel = FormatString("Frame rate : %d", d.fpsCap);
+        dl->AddText(fontUi, 13.0f, ImVec2(paneX, y), kNavyDim, frLabel.c_str());
+        const float trackY = y + 36.0f;
+        const float sliderW = paneW;
+        ImGui::SetCursorScreenPos(ImVec2(paneX, trackY - 14.0f));
+        ImGui::PushID(801);
+        ImGui::InvisibleButton("##fps", ImVec2(sliderW, 28.0f));
+        ImGui::PopID();
+        const bool sliderActive = ImGui::IsItemActive();
+        const bool sliderHover = ImGui::IsItemHovered();
+        if (sliderActive) {
+          const float mx = ImGui::GetIO().MousePos.x;
+          float t = (mx - paneX) / std::max(1.0f, sliderW);
+          if (t < 0.0f) t = 0.0f;
+          if (t > 1.0f) t = 1.0f;
+          d.fpsCap = 1 + static_cast<int>(t * static_cast<float>(maxFps - 1) + 0.5f);
+          if (d.fpsCap < 1) d.fpsCap = 1;
+          if (d.fpsCap > maxFps) d.fpsCap = maxFps;
+        }
+        const float t =
+            static_cast<float>(d.fpsCap - 1) / static_cast<float>(std::max(1, maxFps - 1));
+        const float knobX = paneX + t * sliderW;
+        dl->AddRectFilled(ImVec2(paneX, trackY - 1.5f), ImVec2(paneX + sliderW, trackY + 1.5f),
+                          kNavyTrackOff, 1.5f);
+        dl->AddRectFilled(ImVec2(paneX, trackY - 1.5f), ImVec2(knobX, trackY + 1.5f), kNavyBlue, 1.5f);
+        dl->AddCircleFilled(ImVec2(knobX, trackY), (sliderHover || sliderActive) ? 8.0f : 7.0f,
+                            kNavyBlue, 24);
+        dl->AddText(fontUi, 11.0f, ImVec2(paneX, trackY + 14.0f), kNavyFaint, "1");
+        const std::string curLabel = FormatString("%d", d.fpsCap);
+        ImVec2 cus = fontUi->CalcTextSizeA(11.0f, FLT_MAX, 0.0f, curLabel.c_str());
+        dl->AddText(fontUi, 11.0f, ImVec2(paneX + sliderW - cus.x, trackY + 14.0f), kNavyDim,
+                    curLabel.c_str());
+        y += 78.0f;
+
+        // Recommended FPS helper text.
+        dl->AddText(fontBold, 12.0f, ImVec2(paneX, y), kNavyDim, "Recommended FPS");
+        y += 22.0f;
+        ImGui::SetCursorScreenPos(ImVec2(paneX, y));
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(kNavyFaint));
+        ImGui::PushTextWrapPos(paneX + paneW);
+        ImGui::TextWrapped("%s",
+                           "60 FPS for smoother gameplay (may affect performance on some entry level PCs) "
+                           "20 FPS for multi-instance (few games may fail to run smoothly)");
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+        y += 46.0f;
+
+        // Toggle rows.
+        {
+          const bool before = d.highFrameRate;
+          ToggleRow(y, "hfr", "Enable high frame rate", &d.highFrameRate);
+          if (before && !d.highFrameRate && d.fpsCap > 60) d.fpsCap = 60;
+        }
+        ToggleRow(y, "vsync", "Enable VSync (to prevent screen tearing)", &d.vsync);
+        ToggleRow(y, "showfps", "Display FPS during gameplay", &d.showFps);
+      } else if (activeTab == 1) {
+        float y = paneTop;
+        RowLabel(y, "Resolution");
+        static const char* kResLabels[2] = {"960 x 540", "1280 x 720"};
+        int resIdx = (d.width == 960 && d.height == 540) ? 0 : 1;
+        if (NavyDropdown("res", ImVec2(paneX + labelW, y), fieldW, rowH, kResLabels[resIdx], kResLabels,
+                         2, &resIdx)) {
+          if (resIdx == 0) {
+            d.width = 960;
+            d.height = 540;
+          } else {
+            d.width = 1280;
+            d.height = 720;
+          }
+        }
+        y += 52.0f;
+        InfoRow(y, "Target", FormatString("%d x %d landscape", d.width, d.height), kNavyText);
+        InfoRow(y, "Graphics", "ANGLE / DirectX", kNavyText);
+        InfoRow(y, "Writeback", "AVD config.ini + config.json", kNavyDim);
+      } else if (activeTab == 2) {
+        float y = paneTop;
+        InfoRow(y, "Graphics", "ANGLE / DirectX", kNavyText);
+        InfoRow(y, "hw.gpu.mode", app.config.gpuMode, kNavyBlue);
+        InfoRow(y, "Target", FormatString("%d x %d landscape", d.width, d.height), kNavyText);
+        InfoRow(y, "Writeback", "AVD config.ini + config.json", kNavyDim);
+        InfoRow(y, "GPU translation", "OpenGL ES -> DirectX 11 (ANGLE)", kNavyDim);
+      } else if (activeTab == 3) {
+        const KeymapProfile& prof = app.km.Profile();
+        float y = paneTop;
+        InfoRow(y, "Profile", prof.name, kNavyText);
+        InfoRow(y, "Mouse sensitivity", FormatString("%.2f", prof.mouseSensitivity), kNavyText);
+        InfoRow(y, "D-pad radius", FormatString("%.3f (of height)", prof.dpadRadius), kNavyText);
+        InfoRow(y, "Aim anchor / extents",
                 FormatString("%.2f, %.2f  /  %.2f, %.2f", prof.aimAnchorX, prof.aimAnchorY,
                              prof.aimHalfWidth, prof.aimHalfHeight),
-                theme::kText);
-        rowW = paneW;
-      }
-      y += 8.0f + 4.0f * 30.0f + 8.0f + 12.0f;
-      ImGui::SetCursorScreenPos(ImVec2(paneX + 4.0f, y));
-      SectionTitle("TOUCH INJECTION", "Android input backend");
-      y += 26.0f;
-      {
-        ImVec2 cp(paneX, y);
-        const float cardH = 8.0f + 30.0f + 30.0f + 8.0f;
-        CardFrame(cp, cardH);
-        rowW = paneW - 20.0f;
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 10.0f, cp.y + 8.0f));
-        const std::string mode = app.injector.Mode();
-        InfoRow("Backend", mode.empty() ? "not started" : mode,
-                mode.empty() ? theme::kTextFaint : theme::kGreen);
-        rowW = paneW;
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 16.0f, cp.y + 8.0f + 30.0f + 4.0f));
-        ImGui::Checkbox("Root touch injection (sendevent)", &d.rootTouchInjection);
-        y += cardH + 8.0f;
-      }
-      ImGui::SetCursorScreenPos(ImVec2(paneX + 4.0f, y));
-      ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(theme::kTextDim));
-      ImGui::PushTextWrapPos(paneX + paneW);
-      ImGui::TextWrapped("F1 opens the keymap overlay. Edit profiles\\%s.json for finer tuning.",
-                         app.config.keymapProfile.c_str());
-      ImGui::PopTextWrapPos();
-      ImGui::PopStyleColor();
-    } else {
-      ImGui::SetCursorScreenPos(ImVec2(paneX + 4.0f, bodyStart));
-      SectionTitle("ENGINE", "current runtime facts");
-      float y = bodyStart + 26.0f;
-      {
-        ImVec2 cp(paneX, y);
-        const float rowsH = 8.0f + 5.0f * 30.0f + 8.0f;
-        CardFrame(cp, rowsH);
-        rowW = paneW - 20.0f;
-        ImGui::SetCursorScreenPos(ImVec2(cp.x + 10.0f, cp.y + 8.0f));
+                kNavyText);
+        InfoRow(y, "Controls bound", FormatString("%d", static_cast<int>(prof.controls.size())),
+                kNavyText);
+        y += 12.0f;
+        ToggleRow(y, "roottouch", "Root touch injection (sendevent)", &d.rootTouchInjection);
+        y += 6.0f;
+        ImGui::SetCursorScreenPos(ImVec2(paneX, y));
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(kNavyFaint));
+        ImGui::PushTextWrapPos(paneX + paneW);
+        ImGui::TextWrapped("F1 opens the keymap overlay. Edit profiles\\%s.json for finer tuning.",
+                           app.config.keymapProfile.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+      } else if (activeTab == 4) {
         const EmulatorHost::State st = app.emu.GetState();
         const char* stateText = "Stopped";
-        ImU32 stateCol = theme::kTextFaint;
-        if (st == EmulatorHost::State::Running) { stateText = "Running"; stateCol = theme::kGreen; }
-        else if (st == EmulatorHost::State::Launching) { stateText = "Launching"; stateCol = theme::kOrange; }
-        else if (st == EmulatorHost::State::Booting) { stateText = "Booting"; stateCol = theme::kOrange; }
-        else if (st == EmulatorHost::State::Failed) { stateText = "Failed"; stateCol = theme::kRed; }
+        ImU32 stateCol = kNavyDim;
+        if (st == EmulatorHost::State::Running) {
+          stateText = "Running";
+          stateCol = theme::kGreen;
+        } else if (st == EmulatorHost::State::Launching) {
+          stateText = "Launching";
+          stateCol = kNavyBlue;
+        } else if (st == EmulatorHost::State::Booting) {
+          stateText = "Booting";
+          stateCol = kNavyBlue;
+        } else if (st == EmulatorHost::State::Failed) {
+          stateText = "Failed";
+          stateCol = theme::kRed;
+        }
         const std::string touchMode = app.injector.Mode();
-        InfoRow("Engine state", stateText, stateCol);
-        InfoRow("AVD name", app.config.avdName, theme::kText);
-        InfoRow("Android", "9 (AOSP) x86_64", theme::kText);
-        InfoRow("GPU mode", app.config.gpuMode, theme::kText);
-        InfoRow("Touch injection", touchMode.empty() ? "not started" : touchMode, theme::kText);
-        rowW = paneW;
-        y += rowsH + 14.0f;
+        float y = paneTop;
+        InfoRow(y, "Engine state", stateText, stateCol);
+        InfoRow(y, "AVD name", app.config.avdName, kNavyText);
+        InfoRow(y, "Android", "9 (AOSP) x86_64", kNavyText);
+        InfoRow(y, "GPU mode", app.config.gpuMode, kNavyText);
+        InfoRow(y, "Touch injection", touchMode.empty() ? "not started" : touchMode,
+                touchMode.empty() ? kNavyFaint : kNavyText);
+      } else if (activeTab == 5) {
+        float y = paneTop;
+        InfoRow(y, "Config", "config.json", kNavyText);
+        InfoRow(y, "Keymaps", "profiles\\", kNavyText);
+        InfoRow(y, "Engine", "engine\\", kNavyText);
+        InfoRow(y, "AVD state", FormatString(".android\\avd\\%s.avd", app.config.avdName.c_str()),
+                kNavyText);
+        y += 12.0f;
+        ImGui::SetCursorScreenPos(ImVec2(paneX, y));
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(kNavyFaint));
+        ImGui::PushTextWrapPos(paneX + paneW);
+        ImGui::TextWrapped(
+            "Changes to CPU, memory, resolution and GPU are written to the AVD config.ini and apply "
+            "on the next engine start. F11 toggles fullscreen, Esc exits fullscreen or closes "
+            "Settings, F1 opens the keymap overlay.");
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+      } else {
+        float y = paneTop;
+        InfoRow(y, "Shell", "MSI App Player 5 / BlueStacks 5 style Android shell", kNavyText);
+        InfoRow(y, "Version", "VEXORA 1.0", kNavyText);
+        InfoRow(y, "Engine", "Android 9 (AOSP) x86_64", kNavyText);
+        InfoRow(y, "Renderer", "DirectX 11 + Dear ImGui", kNavyText);
+        InfoRow(y, "AVD", app.config.avdName, kNavyText);
+        y += 12.0f;
+        ImGui::SetCursorScreenPos(ImVec2(paneX, y));
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(kNavyFaint));
+        ImGui::PushTextWrapPos(paneX + paneW);
+        ImGui::TextWrapped(
+            "No cloud calls during play. Engine in engine\\, AVD state in .android\\avd\\%s.avd, "
+            "settings in config.json, keymaps in profiles\\.",
+            app.config.avdName.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
       }
-      ImGui::SetCursorScreenPos(ImVec2(paneX + 4.0f, y));
-      SectionTitle("FOOTPRINT", "what VEXORA keeps on disk");
-      y += 26.0f;
-      ImGui::SetCursorScreenPos(ImVec2(paneX + 4.0f, y));
-      ImGui::PushStyleColor(ImGuiCol_Text, theme::ToVec4(theme::kTextDim));
-      ImGui::PushTextWrapPos(paneX + paneW);
-      ImGui::TextWrapped(
-          "Engine in engine\\, AVD state in .android\\avd\\%s.avd, settings in config.json, "
-          "keymaps in profiles\\. No cloud calls during play.",
-          app.config.avdName.c_str());
-      ImGui::PopTextWrapPos();
-      ImGui::PopStyleColor();
-    }
 
-    // Footer.
-    const float footY = wp.y + ws.y - footH;
-    dl->AddLine(ImVec2(wp.x + 1.0f, footY + 0.5f), ImVec2(wp.x + ws.x - 1.0f, footY + 0.5f),
-                theme::kBorder, 1.0f);
+      // Footer: info note left, blue Save changes right.
+      const float footY = wp.y + ws.y - 66.0f;
+      theme::DrawIcon(dl, theme::Icon::Info, ImVec2(contentX + 8.0f, footY + 17.0f), 14.0f, kNavyDim,
+                      1.3f);
+      ImVec2 ns =
+          fontUi->CalcTextSizeA(12.0f, FLT_MAX, 0.0f, "Some changes will apply on next launch");
+      dl->AddText(fontUi, 12.0f, ImVec2(contentX + 24.0f, footY + 17.0f - ns.y * 0.5f), kNavyFaint,
+                  "Some changes will apply on next launch");
 
-    const float closeW = 96.0f;
-    const float saveW = 96.0f;
-    const float restartW = 210.0f;
-    const float gap = 10.0f;
-    const float margin = 24.0f;
-    const float totalW = closeW + gap + saveW + gap + restartW;
-    const float startX = std::max(wp.x + railW + 22.0f, wp.x + ws.x - margin - totalW);
-    const float btnY = footY + (footH - 36.0f) * 0.5f;
+      const float saveW = 132.0f;
+      const float saveH = 36.0f;
+      const float saveX = contentX + contentW - saveW;
+      const float saveY = footY;
+      ImGui::SetCursorScreenPos(ImVec2(saveX, saveY));
+      ImGui::PushID(750);
+      const bool saveClicked = ImGui::InvisibleButton("##savechanges", ImVec2(saveW, saveH));
+      ImGui::PopID();
+      const bool saveHover = ImGui::IsItemHovered();
+      const bool saveActive = ImGui::IsItemActive();
+      const ImU32 saveBg = saveActive ? kNavyButtonActive : (saveHover ? kNavyButtonHover : kNavyButton);
+      dl->AddRectFilled(ImVec2(saveX, saveY), ImVec2(saveX + saveW, saveY + saveH), saveBg, 4.0f);
+      ImVec2 sts = fontBold->CalcTextSizeA(13.0f, FLT_MAX, 0.0f, "Save changes");
+      dl->AddText(fontBold, 13.0f,
+                  ImVec2(saveX + (saveW - sts.x) * 0.5f, saveY + (saveH - sts.y) * 0.5f),
+                  IM_COL32(255, 255, 255, 255), "Save changes");
+      if (saveClicked) {
+        app.ApplySettings(false);
+        ImGui::CloseCurrentPopup();
+      }
 
-    ImGui::SetCursorScreenPos(ImVec2(startX, btnY));
-    if (theme::GhostButton("CLOSE", ImVec2(closeW, 36.0f))) {
-      app.showSettings = false;
-      ImGui::CloseCurrentPopup();
+      ImGui::EndPopup();
     }
-    ImGui::SetCursorScreenPos(ImVec2(startX + closeW + gap, btnY));
-    if (theme::GhostButton("SAVE", ImVec2(saveW, 36.0f))) {
-      app.ApplySettings(false);
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::SetCursorScreenPos(ImVec2(startX + closeW + gap + saveW + gap, btnY));
-    if (theme::AccentButton("SAVE & RESTART ENGINE", ImVec2(restartW, 36.0f), theme::kOrange)) {
-      app.ApplySettings(true);
-      ImGui::CloseCurrentPopup();
-    }
-
-    ImGui::EndPopup();
   }
 
-  ImGui::PopStyleColor(3);
+  ImGui::PopStyleColor(4);
   ImGui::PopStyleVar(6);
 }
 

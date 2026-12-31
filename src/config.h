@@ -47,6 +47,9 @@ struct AppConfig {
   int viewportCropRight = 0; // px of emulator chrome to clip on the right
   int viewportCropTop = 0;   // px of emulator chrome to clip on the top
   bool rootTouchInjection = true;
+  bool vsync = true;
+  bool showFps = true;
+  bool highFrameRate = false;
 
   static AppConfig Defaults();
   static bool Load(const std::string& path, AppConfig& out);

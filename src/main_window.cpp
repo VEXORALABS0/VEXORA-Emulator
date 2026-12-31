@@ -144,6 +144,10 @@ LRESULT CALLBACK VexoraWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
       if (g_app) g_app->ToggleFullscreen();
       return 0;
     }
+    if (wParam == VK_ESCAPE && g_app && g_app->showSettings) {
+      g_app->showSettings = false;
+      return 0;
+    }
     if (wParam == VK_ESCAPE && g_app && g_app->fullscreen) {
       g_app->ToggleFullscreen();
       return 0;
@@ -423,7 +427,7 @@ int RunMainWindow(HINSTANCE instance, App& app) {
     g_context->ClearRenderTargetView(g_rtv, clearColor);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-    g_swap->Present(1, 0);
+    g_swap->Present(app.config.vsync ? 1 : 0, 0);
 
     const int cap = app.config.fpsCap;
     if (cap > 0) {
