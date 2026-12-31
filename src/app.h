@@ -33,6 +33,12 @@ struct Toast {
   uint64_t expireAt = 0;
 };
 
+// One observed foreground Android app in the top bar tab strip.
+struct AppTab {
+  std::string package;
+  std::string label;
+};
+
 class App {
  public:
   App();
@@ -62,6 +68,11 @@ class App {
   void RecheckEngine();
   void ToggleFullscreen();
   void InstallApkFile(const std::string& apkPath);
+  // Rail "Additional tools": saves the quick-boot snapshot on the adb worker
+  // (emu.SaveQuickbootSnapshot) with log + toast feedback.
+  void SaveQuickbootSnapshot();
+  // Rail "Additional tools": opens the screenshots folder in Explorer.
+  void OpenScreenshotsFolder();
 
   HWND hwnd = nullptr;
   HINSTANCE instance = nullptr;
@@ -104,6 +115,17 @@ class App {
   std::atomic<bool> inputBridgeStarting{false};
   std::atomic<bool> inputBridgeStarted{false};
 
+  // VEXORA shell state: app tabs derived from the guest snapshot, rail popups.
+  std::vector<AppTab> appTabs;
+  std::string foregroundPackage;
+  int activeAppTab = 0;            // 0 = Home, 1..N = appTabs[index - 1]
+  bool showVolumePanel = false;    // rail volume popup
+  bool showToolsFlyout = false;    // rail additional tools flyout
+  int settingsTab = 0;             // Settings page tab requested by the rail
+  int volumeUiLevel = -1;          // optimistic media volume while a set is in flight
+  uint64_t volumeUiAt = 0;
+  bool launcherEnsured = false;    // guest::EnsureLauncher fired once for this run
+
   std::vector<Toast> toasts;
   std::vector<std::string> logs;
   std::string statusLine = "engine standby";
@@ -114,6 +136,7 @@ class App {
   void UpdateMetrics(float dt);
   void StartInputBridge();
   void ResolveEnginePaths();
+  void UpdateAppTabs();
 
   EmulatorHost::State lastEngineState_ = EmulatorHost::State::Stopped;
 

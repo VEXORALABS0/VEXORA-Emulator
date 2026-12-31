@@ -54,6 +54,11 @@ void AdbBridge::SetSerial(const std::string& serial) {
   serial_ = serial;
 }
 
+bool AdbBridge::Configured() const {
+  std::lock_guard<std::mutex> lock(mu_);
+  return !adbPath_.empty();
+}
+
 std::wstring AdbBridge::BuildCmdLine(const std::vector<std::string>& args) const {
   std::string adbPath;
   std::string serial;

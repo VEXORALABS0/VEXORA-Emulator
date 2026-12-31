@@ -194,6 +194,7 @@ AppConfig AppConfig::Defaults() {
   c.vsync = true;
   c.showFps = true;
   c.highFrameRate = false;
+  c.quickBoot = true;
   return c;
 }
 
@@ -225,6 +226,7 @@ bool AppConfig::Load(const std::string& path, AppConfig& out) {
   c.vsync = root.Bool("vsync", c.vsync);
   c.showFps = root.Bool("showFps", c.showFps);
   c.highFrameRate = root.Bool("highFrameRate", c.highFrameRate);
+  c.quickBoot = root.Bool("quickBoot", c.quickBoot);
 
   out = std::move(c);
   return true;
@@ -246,6 +248,7 @@ bool AppConfig::Save(const std::string& path) const {
   root.Set("vsync", json::Value::MakeBool(vsync));
   root.Set("showFps", json::Value::MakeBool(showFps));
   root.Set("highFrameRate", json::Value::MakeBool(highFrameRate));
+  root.Set("quickBoot", json::Value::MakeBool(quickBoot));
 
   EnsureParentDir(path);
   return WriteTextFile(path, root.Dump());

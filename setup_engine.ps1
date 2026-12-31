@@ -457,6 +457,81 @@ try {
     }
 
     # ------------------------------------------------------------------
+    # Step 3c - Guest debloat + VEXORA Home + quick-boot snapshot
+    # ------------------------------------------------------------------
+    # Runs after the data partition warmup. Refreshes the quick-boot snapshot
+    # whenever it is missing, the hardware/config signature changed, the
+    # launcher APK changed, or -FactoryReset was requested. create_quickboot
+    # does the full sequence idempotently: cold boot -> debloat + animation
+    # scales -> install assets\vexora-home.apk -> default home -> save
+    # snapshot 'quickboot' -> stop emulator.
+    if ($SkipSdk) {
+        Write-Host '[step 3c] skipped (-SkipSdk)'
+    } elseif (-not (Test-Path -LiteralPath (Join-Path $Engine 'emulator\emulator.exe'))) {
+        Write-Host '[step 3c] skipped (emulator not installed)'
+    } else {
+        $AvdHomeQb = Get-AvdHome
+        $AvdDirQb = Join-Path $AvdHomeQb 'Vexora_VM.avd'
+        $QuickbootScript = Join-Path $Root 'tools\create_quickboot.ps1'
+        $SnapshotName = 'quickboot'
+        # Must match QuickbootSignature() in src\emulator_host.cpp and config.h defaults.
+        $QuickbootSig = 'avd=Vexora_VM;ram=1536;cores=2;res=1280x720;gpu=angle_indirect'
+        $SigPathQb = Join-Path $AvdDirQb 'quickboot.sig'
+        $SnapPbQb = Join-Path $AvdDirQb "snapshots\$SnapshotName\snapshot.pb"
+        $ApkPathQb = Join-Path $Root 'assets\vexora-home.apk'
+        $ApkMarkerQb = Join-Path $AvdDirQb 'quickboot.apk'
+
+        $apkHashQb = 'none'
+        $haveApkQb = Test-Path -LiteralPath $ApkPathQb
+        if ($haveApkQb) {
+            $apkHashQb = (Get-FileHash -LiteralPath $ApkPathQb -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+
+        $sigOk = $false
+        if (Test-Path -LiteralPath $SigPathQb) {
+            $sigText = ''
+            try { $sigText = ([System.IO.File]::ReadAllText($SigPathQb)).Trim() } catch { }
+            $sigOk = ($sigText -eq $QuickbootSig)
+        }
+        $snapOk = Test-Path -LiteralPath $SnapPbQb
+        $apkOk = $true
+        if (Test-Path -LiteralPath $ApkMarkerQb) {
+            $markerText = ''
+            try { $markerText = ([System.IO.File]::ReadAllText($ApkMarkerQb)).Trim() } catch { }
+            $apkOk = ($markerText -eq $apkHashQb)
+        } elseif ($haveApkQb) {
+            $apkOk = $false
+        }
+
+        if (-not (Test-Path -LiteralPath $QuickbootScript)) {
+            Write-Host "[step 3c] warning: $QuickbootScript missing - cannot create quick-boot snapshot"
+        } elseif ($snapOk -and $sigOk -and $apkOk -and (-not $FactoryReset)) {
+            Write-Host ("[step 3c] quick-boot snapshot '{0}' up to date ({1})" -f $SnapshotName, $QuickbootSig)
+        } else {
+            $reason = @()
+            if (-not $snapOk) { $reason += 'snapshot missing' }
+            if (-not $sigOk) { $reason += 'config signature changed' }
+            if (-not $apkOk) { $reason += 'launcher apk changed' }
+            if ($FactoryReset) { $reason += 'factory reset requested' }
+            Write-Host ("[step 3c] building quick-boot snapshot '{0}' ({1})" -f $SnapshotName, ($reason -join ', '))
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $qbExit = 1
+            try {
+                & powershell -NoProfile -ExecutionPolicy Bypass -File $QuickbootScript -AvdName 'Vexora_VM' -Snapshot $SnapshotName -NoWindow
+                $qbExit = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevEap
+            }
+            if ($qbExit -ne 0) {
+                Write-Host "[step 3c] warning: create_quickboot.ps1 exited $qbExit - AVD still boots cold"
+            } else {
+                Write-Host "[step 3c] quick-boot snapshot ready: $SnapPbQb"
+            }
+        }
+    }
+
+    # ------------------------------------------------------------------
     # Step 4 - Dear ImGui v1.91.9b -> third_party\imgui
     # ------------------------------------------------------------------
     if ($SkipImGui) {
@@ -502,6 +577,8 @@ try {
     $imguiCpp = Join-Path $ImguiDir 'imgui.cpp'
     $imguiWin32 = Join-Path $ImguiDir 'backends\imgui_impl_win32.cpp'
     $imguiDx11 = Join-Path $ImguiDir 'backends\imgui_impl_dx11.cpp'
+    $quickbootPb = Join-Path (Join-Path (Get-AvdHome) 'Vexora_VM.avd\snapshots\quickboot') 'snapshot.pb'
+    $quickbootSig = Join-Path (Join-Path (Get-AvdHome) 'Vexora_VM.avd') 'quickboot.sig'
 
     Write-Host ''
     Write-Host '=== VEXORA engine setup summary ==='
@@ -511,6 +588,8 @@ try {
         @{ Name = 'sdkmanager.bat';     Path = $SdkManager },
         @{ Name = 'system image dir';   Path = $SysImageDir },
         @{ Name = 'avd config.ini';     Path = $configPath },
+        @{ Name = 'quickboot snap';     Path = $quickbootPb },
+        @{ Name = 'quickboot sig';      Path = $quickbootSig },
         @{ Name = 'imgui.cpp';          Path = $imguiCpp },
         @{ Name = 'imgui_impl_win32';   Path = $imguiWin32 },
         @{ Name = 'imgui_impl_dx11';    Path = $imguiDx11 }

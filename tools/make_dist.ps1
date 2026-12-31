@@ -109,19 +109,32 @@ try {
         Copy-Item -LiteralPath $pf.FullName -Destination $outPath -Force
     }
 
-    Write-Host '[stage] tools\verify_shell.ps1'
+    Write-Host '[stage] assets\'
+    $assetsSrc = Join-Path $root 'assets'
+    if (-not (Test-Path -LiteralPath $assetsSrc -PathType Container)) {
+        throw "assets directory not found: $assetsSrc"
+    }
+    $assetsDst = Join-Path $dist 'assets'
+    Ensure-Dir $assetsDst
+    $assetFiles = Get-ChildItem -LiteralPath $assetsSrc -File -Recurse | Where-Object { $_.Extension -ne '.rc' }
+    foreach ($af in $assetFiles) {
+        Copy-Item -LiteralPath $af.FullName -Destination (Join-Path $assetsDst $af.Name) -Force
+    }
+
+    Write-Host '[stage] tools\verify_*.ps1'
     $toolsDst = Join-Path $dist 'tools'
     Ensure-Dir $toolsDst
     $verifyShell = Join-Path $toolsDir 'verify_shell.ps1'
     Require-File $verifyShell 'tools\verify_shell.ps1'
     Copy-Item -LiteralPath $verifyShell -Destination (Join-Path $toolsDst 'verify_shell.ps1') -Force
-
-    $verifyInput = Join-Path $toolsDir 'verify_input.ps1'
-    if (Test-Path -LiteralPath $verifyInput -PathType Leaf) {
-        Write-Host '[stage] tools\verify_input.ps1'
-        Copy-Item -LiteralPath $verifyInput -Destination (Join-Path $toolsDst 'verify_input.ps1') -Force
-    } else {
-        Write-Host '[stage] tools\verify_input.ps1 not present - skipped'
+    foreach ($vname in @('verify_input.ps1', 'verify_settings.ps1', 'verify_fullscreen.ps1', 'verify_upgrade.ps1')) {
+        $vsrc = Join-Path $toolsDir $vname
+        if (Test-Path -LiteralPath $vsrc -PathType Leaf) {
+            Write-Host ("[stage] tools\{0}" -f $vname)
+            Copy-Item -LiteralPath $vsrc -Destination (Join-Path $toolsDst $vname) -Force
+        } else {
+            Write-Host ("[stage] tools\{0} not present - skipped" -f $vname)
+        }
     }
 
     if ($hadConfig) {

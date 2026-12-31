@@ -1,14 +1,17 @@
 // VEXORA Emulator - application core: state, actions, frame composition.
 #include "app.h"
+#include "guest_ui.h"
 #include "main_window.h"
 #include "ui_panels.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <commdlg.h>
 #include <cstdio>
 #include <fstream>
 #include <psapi.h>
+#include <shellapi.h>
 
 namespace vx {
 
@@ -41,59 +44,159 @@ ImU32 ToastAccent(int kind) {
   }
 }
 
+bool IsLauncherPackage(const std::string& pkg) {
+  return pkg.empty() || pkg == "com.vexora.home" || pkg.rfind("com.android.launcher", 0) == 0;
+}
+
+// Nice label for the top bar app tabs; falls back to the package's last segment.
+std::string AppLabelForPackage(const std::string& pkg) {
+  static const struct {
+    const char* pkg;
+    const char* label;
+  } kNice[] = {
+      {"com.android.settings", "Settings"},   {"com.android.chrome", "Chrome"},
+      {"com.android.deskclock", "Clock"},     {"com.android.calculator2", "Calculator"},
+      {"com.android.calendar", "Calendar"},   {"com.android.gallery3d", "Gallery"},
+      {"com.android.music", "Music"},         {"com.android.messaging", "Messages"},
+      {"com.android.browser", "Browser"},     {"com.android.camera2", "Camera"},
+      {"com.android.camera", "Camera"},       {"com.android.contacts", "Contacts"},
+      {"com.android.dialer", "Phone"},        {"com.android.vending", "Play Store"},
+      {"com.android.email", "Email"},         {"com.android.soundrecorder", "Recorder"},
+      {"com.android.providers.downloads.ui", "Downloads"},
+  };
+  for (const auto& n : kNice) {
+    if (pkg == n.pkg) return n.label;
+  }
+  size_t dot = pkg.find_last_of('.');
+  std::string tail = (dot == std::string::npos) ? pkg : pkg.substr(dot + 1);
+  if (tail.empty()) return pkg;
+  tail[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(tail[0])));
+  for (auto& ch : tail) {
+    if (ch == '_') ch = ' ';
+  }
+  return tail;
+}
+
 void DrawStandby(App& app, ImVec2 v0, ImVec2 v1) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float vw = v1.x - v0.x;
   const float vh = v1.y - v0.y;
   if (vw < 300.0f || vh < 200.0f) return;
-  const float cw = std::min(vw - 28.0f, 640.0f);
-  const float ch = std::min(vh - 28.0f, 330.0f);
+  const float cw = std::min(vw - 28.0f, 660.0f);
+  const float ch = std::min(vh - 28.0f, 366.0f);
   const float cx = (v0.x + v1.x) * 0.5f;
   const float cy = (v0.y + v1.y) * 0.5f;
   ImVec2 p0(cx - cw * 0.5f, cy - ch * 0.5f);
   ImVec2 p1(cx + cw * 0.5f, cy + ch * 0.5f);
 
-  // Soft drop shadow + card.
-  dl->AddRectFilled(ImVec2(p0.x + 3, p0.y + 10), ImVec2(p1.x + 3, p1.y + 10), IM_COL32(0, 0, 0, 110), 18.0f);
+  // Soft drop shadow + graphite card.
+  dl->AddRectFilled(ImVec2(p0.x + 3.0f, p0.y + 10.0f), ImVec2(p1.x + 3.0f, p1.y + 10.0f),
+                    IM_COL32(0, 0, 0, 120), 18.0f);
   dl->AddRectFilled(p0, p1, theme::kPanel, 18.0f);
   dl->AddRect(p0, p1, theme::kBorder, 18.0f, 0, 1.0f);
-  dl->AddRectFilledMultiColor(ImVec2(p0.x + 18, p0.y), ImVec2(p1.x - 18, p0.y + 3),
-                              theme::WithAlpha(theme::kOrange, 0), theme::kOrange,
-                              theme::kBlue, theme::WithAlpha(theme::kBlue, 0));
+
+  // Red top hairline: fades from the edges into VEXORA red at the center.
+  {
+    const float mid = (p0.x + p1.x) * 0.5f;
+    const ImU32 clear = theme::WithAlpha(theme::kOrange, 0);
+    dl->AddRectFilledMultiColor(ImVec2(p0.x + 30.0f, p0.y), ImVec2(mid, p0.y + 3.0f),
+                                clear, theme::kOrange, theme::kOrange, clear);
+    dl->AddRectFilledMultiColor(ImVec2(mid, p0.y), ImVec2(p1.x - 30.0f, p0.y + 3.0f),
+                                theme::kOrange, clear, clear, theme::kOrange);
+  }
+
+  ImFont* fontUi = theme::FontUi();
+  ImFont* fontBold = theme::FontBold();
+  ImFont* fontTitle = theme::FontTitle();
+  ImFont* fontMono = theme::FontMono();
 
   const float left = p0.x + 34.0f;
-  theme::DrawLogo(dl, ImVec2(left + 22.0f, p0.y + 46.0f), 44.0f);
-  dl->AddText(theme::FontTitle(), 23.0f, ImVec2(left + 56.0f, p0.y + 24.0f), theme::kText,
-              "VEXORA Emulator");
-  dl->AddText(theme::FontUi(), 13.0f, ImVec2(left + 57.0f, p0.y + 52.0f), theme::kTextDim,
-              "MSI App Player / BlueStacks 5 style Android shell");
+  const float right = p1.x - 34.0f;
+
+  // Header: real VEXORA emblem (white, tinted), wordmark, red EMULATOR tag.
+  const float headCy = p0.y + 58.0f;
+  dl->AddCircleFilled(ImVec2(left + 34.0f, headCy), 40.0f, theme::WithAlpha(theme::kOrange, 16), 40);
+  theme::DrawLogo(dl, ImVec2(left + 34.0f, headCy), 68.0f, theme::kText);
+  ImVec2 wm = fontTitle->CalcTextSizeA(29.0f, FLT_MAX, 0.0f, "VEXORA");
+  const float wmX = left + 84.0f;
+  const float wmY = p0.y + 24.0f;
+  dl->AddText(fontTitle, 29.0f, ImVec2(wmX, wmY), theme::kText, "VEXORA");
+  // Red "EMULATOR" tag chip trailing the wordmark.
+  {
+    const char* tag = "EMULATOR";
+    ImVec2 ts = fontBold->CalcTextSizeA(10.5f, FLT_MAX, 0.0f, tag);
+    const float tagW = ts.x + 14.0f;
+    const float tagH = 19.0f;
+    const float tagX = wmX + wm.x + 9.0f;
+    const float tagY = wmY + wm.y * 0.5f - tagH * 0.5f + 1.0f;
+    dl->AddRectFilled(ImVec2(tagX, tagY), ImVec2(tagX + tagW, tagY + tagH), theme::kOrange, 4.0f);
+    dl->AddText(fontBold, 10.5f,
+                ImVec2(tagX + (tagW - ts.x) * 0.5f, tagY + (tagH - ts.y) * 0.5f),
+                IM_COL32(255, 255, 255, 255), tag);
+  }
+  dl->AddText(fontUi, 13.5f, ImVec2(wmX + 1.0f, p0.y + 62.0f), theme::kTextDim,
+              "Android 9 x86_64 emulator");
+
+  // Divider.
+  dl->AddLine(ImVec2(left, p0.y + 104.0f), ImVec2(right, p0.y + 104.0f),
+              theme::WithAlpha(theme::kBorder, 200), 1.0f);
 
   // Instance info strip.
-  const float stripY = p0.y + 86.0f;
-  dl->AddRectFilled(ImVec2(left, stripY), ImVec2(p1.x - 34.0f, stripY + 32.0f), theme::kPanelAlt, 8.0f);
-  std::string sub = app.config.avdName + "   |   Android 9 AOSP   |   " +
-                    std::to_string(app.config.ramMb) + " MB RAM   |   " +
+  const float stripY = p0.y + 118.0f;
+  dl->AddRectFilled(ImVec2(left, stripY), ImVec2(right, stripY + 32.0f), theme::kPanelAlt, 8.0f);
+  dl->AddRect(ImVec2(left, stripY), ImVec2(right, stripY + 32.0f),
+              theme::WithAlpha(theme::kBorder, 170), 8.0f, 0, 1.0f);
+  std::string sub = app.config.avdName + "   |   " +
+                    std::to_string(app.config.width) + "x" + std::to_string(app.config.height) +
+                    "   |   " + std::to_string(app.config.ramMb) + " MB RAM   |   " +
                     std::to_string(app.config.cores) + " cores   |   " +
-                    std::to_string(app.config.width) + "x" + std::to_string(app.config.height);
-  dl->AddText(theme::FontUi(), 13.0f, ImVec2(left + 14.0f, stripY + 7.0f), theme::kTextDim, sub.c_str());
+                    std::to_string(app.config.fpsCap) + " FPS   |   quick boot " +
+                    (app.config.quickBoot ? "on" : "off");
+  {
+    const float fs = 12.5f;
+    ImVec2 ts = fontUi->CalcTextSizeA(fs, FLT_MAX, 0.0f, sub.c_str());
+    const float maxW = (right - left) - 24.0f;
+    if (ts.x > maxW) {
+      // Drop trailing quick boot note first when the strip is narrow.
+      sub = ClipText(sub, static_cast<size_t>(std::max(12.0f, maxW / (fs * 0.55f))));
+      ts = fontUi->CalcTextSizeA(fs, FLT_MAX, 0.0f, sub.c_str());
+    }
+    dl->AddText(fontUi, fs, ImVec2(left + 14.0f, stripY + (32.0f - ts.y) * 0.5f), theme::kTextDim,
+                sub.c_str());
+  }
 
+  const float bodyY = stripY + 48.0f;
+  const EmulatorHost::State st = app.emu.GetState();
   if (app.enginePresent) {
-    ImGui::SetCursorScreenPos(ImVec2(left, stripY + 48.0f));
-    if (theme::AccentButton("  START ENGINE", ImVec2(cw - 68.0f, 46.0f), theme::kOrange)) app.LaunchEngine();
+    ImGui::SetCursorScreenPos(ImVec2(left, bodyY));
+    if (theme::AccentButton("  START ENGINE", ImVec2(right - left, 46.0f), theme::kOrange)) {
+      app.LaunchEngine();
+    }
     const char* l1 = "WASD d-pad  |  Right-Click aim  |  LMB fire  |  Space / Shift / R / 1-4 / Tab taps";
     const char* l2 = "F1 keymap editor  |  F11 fullscreen  |  drag & drop .apk to install";
-    dl->AddText(theme::FontUi(), 13.5f, ImVec2(left, stripY + 114.0f), theme::kTextDim, l1);
-    dl->AddText(theme::FontUi(), 13.0f, ImVec2(left, stripY + 136.0f), theme::kTextFaint, l2);
+    dl->AddText(fontUi, 13.0f, ImVec2(left, bodyY + 64.0f), theme::kTextDim, l1);
+    dl->AddText(fontUi, 12.5f, ImVec2(left, bodyY + 85.0f), theme::kTextFaint, l2);
+    if (st == EmulatorHost::State::Failed && !app.emu.LastError().empty()) {
+      const std::string errLine = ClipText("last error: " + app.emu.LastError(), 96);
+      dl->AddText(fontUi, 12.5f, ImVec2(left, bodyY + 108.0f), theme::kRed, errLine.c_str());
+    }
+    // Latest real activity line (whatever the engine last logged).
+    if (!app.logs.empty()) {
+      const std::string last = ClipText(app.logs.back(), 92);
+      ImVec2 ls = fontMono->CalcTextSizeA(11.5f, FLT_MAX, 0.0f, last.c_str());
+      dl->AddText(fontMono, 11.5f, ImVec2(left, p1.y - 26.0f - ls.y * 0.5f),
+                  theme::kTextFaint, last.c_str());
+    }
   } else {
-    dl->AddText(theme::FontUi(), 15.5f, ImVec2(left, stripY + 48.0f), theme::kWarn,
+    dl->AddText(fontBold, 15.5f, ImVec2(left, bodyY), theme::kWarn,
                 "Android engine not installed");
-    dl->AddText(theme::FontUi(), 13.5f, ImVec2(left, stripY + 74.0f), theme::kTextDim,
+    dl->AddText(fontUi, 13.0f, ImVec2(left, bodyY + 28.0f), theme::kTextDim,
                 "Run  setup_engine.ps1  (PowerShell) once. It downloads the Android SDK");
-    dl->AddText(theme::FontUi(), 13.5f, ImVec2(left, stripY + 94.0f), theme::kTextDim,
+    dl->AddText(fontUi, 13.0f, ImVec2(left, bodyY + 48.0f), theme::kTextDim,
                 "command-line tools, platform-tools, the AOSP engine, the Android 9 image,");
-    dl->AddText(theme::FontUi(), 13.5f, ImVec2(left, stripY + 114.0f), theme::kTextDim,
+    dl->AddText(fontUi, 13.0f, ImVec2(left, bodyY + 68.0f), theme::kTextDim,
                 "creates the Vexora_VM AVD and fetches Dear ImGui.");
-    ImGui::SetCursorScreenPos(ImVec2(left, stripY + 148.0f));
+    ImGui::SetCursorScreenPos(ImVec2(left, bodyY + 102.0f));
     if (theme::GhostButton("RE-CHECK ENGINE", ImVec2(200.0f, 38.0f))) app.RecheckEngine();
   }
 }
@@ -102,17 +205,65 @@ void DrawLaunching(App& app, ImVec2 v0, ImVec2 v1) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float cx = (v0.x + v1.x) * 0.5f;
   const float cy = (v0.y + v1.y) * 0.5f;
+  const float vh = v1.y - v0.y;
   const float t = static_cast<float>(ImGui::GetTime());
-  dl->AddCircle(ImVec2(cx, cy - 44.0f), 26.0f, theme::WithAlpha(theme::kBorder, 180), 40, 4.0f);
-  dl->PathArcTo(ImVec2(cx, cy - 44.0f), 26.0f, t * 4.2f, t * 4.2f + 4.2f, 28);
-  dl->PathStroke(theme::kOrange, 0, 4.0f);
-  const char* title = "Starting Vexora_VM";
-  ImVec2 ts = theme::FontBold()->CalcTextSizeA(19.0f, FLT_MAX, 0.0f, title);
-  dl->AddText(theme::FontBold(), 19.0f, ImVec2(cx - ts.x * 0.5f, cy + 8.0f), theme::kText, title);
-  const char* sub = "Initializing Android 9 engine ...";
-  ImVec2 ss = theme::FontUi()->CalcTextSizeA(14.0f, FLT_MAX, 0.0f, sub);
-  dl->AddText(theme::FontUi(), 14.0f, ImVec2(cx - ss.x * 0.5f, cy + 36.0f), theme::kTextFaint, sub);
-  ImGui::SetCursorScreenPos(ImVec2(cx - 60.0f, cy + 72.0f));
+  ImFont* fontTitle = theme::FontTitle();
+  ImFont* fontBold = theme::FontBold();
+  ImFont* fontUi = theme::FontUi();
+  ImFont* fontMono = theme::FontMono();
+
+  // VEXORA emblem with a soft red halo.
+  const float logoY = cy - std::min(112.0f, vh * 0.22f);
+  dl->AddCircleFilled(ImVec2(cx, logoY), 62.0f, theme::WithAlpha(theme::kOrange, 18), 48);
+  dl->AddCircle(ImVec2(cx, logoY), 62.0f, theme::WithAlpha(theme::kOrange, 60), 48, 1.5f);
+  theme::DrawLogo(dl, ImVec2(cx, logoY), 92.0f, theme::kText);
+
+  // Wordmark + red EMULATOR tag.
+  ImVec2 wm = fontTitle->CalcTextSizeA(21.0f, FLT_MAX, 0.0f, "VEXORA");
+  ImVec2 tg = fontBold->CalcTextSizeA(10.0f, FLT_MAX, 0.0f, "EMULATOR");
+  const float wmY = logoY + 74.0f;
+  const float totalW = wm.x + 8.0f + tg.x + 10.0f;
+  const float wmX = cx - totalW * 0.5f;
+  dl->AddText(fontTitle, 21.0f, ImVec2(wmX, wmY), theme::kText, "VEXORA");
+  dl->AddText(fontBold, 10.0f, ImVec2(wmX + wm.x + 10.0f, wmY + wm.y - tg.y - 2.0f),
+              theme::kOrange, "EMULATOR");
+
+  // Title: real AVD name being started.
+  const std::string title = "Starting " + app.config.avdName;
+  ImVec2 ts = fontBold->CalcTextSizeA(18.0f, FLT_MAX, 0.0f, title.c_str());
+  dl->AddText(fontBold, 18.0f, ImVec2(cx - ts.x * 0.5f, wmY + 34.0f), theme::kText, title.c_str());
+
+  // Spinner + live status line (real engine stage / stage log text).
+  const float spinY = wmY + 86.0f;
+  dl->AddCircle(ImVec2(cx, spinY), 13.0f, theme::WithAlpha(theme::kBorder, 180), 32, 3.0f);
+  dl->PathArcTo(ImVec2(cx, spinY), 13.0f, t * 4.2f, t * 4.2f + 3.4f, 24);
+  dl->PathStroke(theme::kOrange, 0, 3.0f);
+
+  const std::string status = ClipText(app.statusLine, 72);
+  ImVec2 ss = fontUi->CalcTextSizeA(13.5f, FLT_MAX, 0.0f, status.c_str());
+  dl->AddText(fontUi, 13.5f, ImVec2(cx - ss.x * 0.5f, spinY + 24.0f), theme::kTextDim,
+              status.c_str());
+
+  // Last real log lines (never fabricated progress).
+  const float logTop = spinY + 52.0f;
+  const float logBottom = cy + 120.0f;
+  const int maxLines = std::max(0, static_cast<int>((logBottom - logTop) / 17.0f));
+  const int show = std::min<int>(maxLines, 4);
+  const int total = static_cast<int>(app.logs.size());
+  const int first = std::max(0, total - show);
+  dl->PushClipRect(ImVec2(v0.x + 20.0f, logTop - 2.0f), ImVec2(v1.x - 20.0f, logBottom), true);
+  float ly = logTop;
+  for (int i = first; i < total; ++i) {
+    const std::string line = ClipText(app.logs[static_cast<size_t>(i)], 92);
+    ImVec2 ls = fontMono->CalcTextSizeA(12.0f, FLT_MAX, 0.0f, line.c_str());
+    const bool newest = (i == total - 1);
+    dl->AddText(fontMono, 12.0f, ImVec2(cx - ls.x * 0.5f, ly), newest ? theme::kTextDim : theme::kTextFaint,
+                line.c_str());
+    ly += 17.0f;
+  }
+  dl->PopClipRect();
+
+  ImGui::SetCursorScreenPos(ImVec2(cx - 60.0f, std::min(logBottom + 10.0f, v1.y - 44.0f)));
   if (theme::GhostButton("STOP", ImVec2(120.0f, 34.0f))) app.StopEngine();
 }
 
@@ -148,6 +299,7 @@ bool App::Init(HWND window, HINSTANCE inst) {
   ResolveEnginePaths();
 
   theme::LoadFonts(1.0f);
+  theme::LoadAssets();  // DX11 ImGui backend is already up; falls back to vector if not.
 
   km.SetProfile(profile);
   km.SetInjector(&injector);
@@ -167,8 +319,11 @@ bool App::Init(HWND window, HINSTANCE inst) {
     });
   }
   emu.Init(hwnd, engineDir, emulatorPath, &adb, [this](const std::string& line) { Log(line); });
+  guest::Init(&adb, exeDir);
 
   Log("VEXORA Emulator started");
+  Log(theme::LogoReady() ? "brand: VEXORA emblem texture loaded"
+                         : "brand: VEXORA emblem vector fallback active");
   Log("exe dir: " + exeDir);
   Log(enginePresent ? ("engine: " + engineDir) : std::string("engine not found - run setup_engine.ps1"));
   statusLine = enginePresent ? ("engine standby - " + config.avdName) : "engine not installed";
@@ -218,6 +373,7 @@ void App::RecheckEngine() {
 void App::Shutdown() {
   km.SetEnabled(false);
   km.Shutdown();
+  guest::Invalidate();
   emu.Stop();
   adb.Stop();
   injector.Stop();
@@ -258,8 +414,8 @@ void App::ComputeLayout() {
     layout.sideBarW = 0.0f;
     layout.statusBarH = 0.0f;
   } else {
-    layout.topBarH = 42.0f;
-    layout.sideBarW = 56.0f;
+    layout.topBarH = 46.0f;
+    layout.sideBarW = 52.0f;
     layout.statusBarH = 0.0f;
   }
   layout.canvasMin = ImVec2(0.0f, layout.topBarH);
@@ -383,10 +539,17 @@ void App::LaunchEngine() {
 void App::StopEngine() {
   restartAt = 0;
   km.SetEnabled(false);
+  guest::Invalidate();
   emu.Stop();
   injector.Stop();
   inputBridgeStarted = false;
   inputBridgeStarting = false;
+  appTabs.clear();
+  foregroundPackage.clear();
+  activeAppTab = 0;
+  showVolumePanel = false;
+  showToolsFlyout = false;
+  launcherEnsured = false;
 }
 
 void App::RestartEngine() {
@@ -480,6 +643,9 @@ void App::InstallApkFile(const std::string& apkPath) {
 
 void App::ToggleFullscreen() {
   fullscreen = !fullscreen;
+  // Rail popups never survive a fullscreen switch.
+  showVolumePanel = false;
+  showToolsFlyout = false;
   if (fullscreen) {
     if (km.OverlayActive()) ToggleOverlay(false);
     if (showSettings) showSettings = false;
@@ -512,6 +678,35 @@ void App::TakeScreenshot() {
       PostToast("Screenshot failed", 3);
     }
   });
+}
+
+void App::SaveQuickbootSnapshot() {
+  if (!emu.IsRunning()) {
+    PostToast("Start the engine before saving a fast-boot snapshot", 2);
+    return;
+  }
+  Log("saving fast-boot snapshot ...");
+  PostToast("Saving fast-boot snapshot ...", 0);
+  adb.EnqueueJob([this]() {
+    const bool ok = emu.SaveQuickbootSnapshot();
+    if (ok) {
+      Log("fast-boot snapshot saved");
+      PostToast("Fast-boot snapshot saved", 1);
+    } else {
+      Log("fast-boot snapshot save failed");
+      PostToast("Fast-boot snapshot failed - see logs", 3);
+    }
+  });
+}
+
+void App::OpenScreenshotsFolder() {
+  EnsureDir(screenshotsDir);
+  const std::wstring dir = Widen(screenshotsDir);
+  HINSTANCE r = ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  if (reinterpret_cast<intptr_t>(r) <= 32) {
+    Log("could not open screenshots folder: " + screenshotsDir);
+    PostToast("Could not open screenshots folder", 3);
+  }
 }
 
 void App::SendKey(int keyCode) {
@@ -562,6 +757,32 @@ void App::ShakeDevice() {
   });
 }
 
+void App::UpdateAppTabs() {
+  // Tabs mirror the guest's real foreground package (guest::Get() is a cached,
+  // thread-safe snapshot refreshed by guest::Tick() roughly every 1.5 s).
+  const guest::Snapshot snap = guest::Get();
+  const std::string pkg = snap.foregroundPackage;
+  if (pkg == foregroundPackage) return;
+  foregroundPackage = pkg;
+  if (IsLauncherPackage(pkg)) {
+    activeAppTab = 0;
+    return;
+  }
+  auto it = std::find_if(appTabs.begin(), appTabs.end(),
+                         [&](const AppTab& t) { return t.package == pkg; });
+  AppTab tab;
+  if (it != appTabs.end()) {
+    tab = *it;
+    appTabs.erase(it);
+  } else {
+    tab.package = pkg;
+    tab.label = AppLabelForPackage(pkg);
+  }
+  appTabs.insert(appTabs.begin(), tab);
+  if (appTabs.size() > 4) appTabs.resize(4);
+  activeAppTab = 1;
+}
+
 void App::Frame(float dt) {
   DrainQueues();
   UpdateMetrics(dt);
@@ -592,16 +813,34 @@ void App::Frame(float dt) {
       PostToast("Android is ready - F1 opens keymapping", 1);
       Log("Android boot completed");
       statusLine = "engine running";
+      if (!launcherEnsured) {
+        launcherEnsured = true;
+        Log("guest launcher: ensuring VEXORA Home is the default home");
+        guest::EnsureLauncher();
+      }
     } else if (st == EmulatorHost::State::Failed) {
       km.SetEnabled(false);
+      guest::Invalidate();
       PostToast("Engine failed: " + emu.LastError(), 3);
       Log("engine failed: " + emu.LastError());
       statusLine = "engine failed";
+      appTabs.clear();
+      foregroundPackage.clear();
+      activeAppTab = 0;
+      showVolumePanel = false;
+      showToolsFlyout = false;
     } else if (st == EmulatorHost::State::Stopped) {
       km.SetEnabled(false);
+      guest::Invalidate();
       if (lastEngineState_ != EmulatorHost::State::Stopped) Log("engine stopped");
       inputBridgeStarted = false;
       inputBridgeStarting = false;
+      appTabs.clear();
+      foregroundPackage.clear();
+      activeAppTab = 0;
+      showVolumePanel = false;
+      showToolsFlyout = false;
+      launcherEnsured = false;
       statusLine = "engine standby - " + config.avdName;
     } else if (st == EmulatorHost::State::Launching) {
       km.SetEnabled(false);
@@ -610,6 +849,15 @@ void App::Frame(float dt) {
   }
   if (st == EmulatorHost::State::Running && !km.OverlayActive() && !km.Enabled() && injector.Ready()) {
     km.SetEnabled(true);
+  }
+
+  // Guest bridge: running flag + throttled adb polling, then app tabs from snapshot.
+  guest::SetRunning(emu.IsRunning());
+  guest::Tick();
+  if (emu.IsRunning()) UpdateAppTabs();
+  if (!theme::LogoReady()) {
+    static int assetRetry = 0;
+    if ((++assetRetry % 120) == 1) theme::LoadAssets();
   }
 
   if (restartAt != 0 && NowMs() >= restartAt) {

@@ -419,13 +419,35 @@ struct TouchInjector::Impl {
         break;
       }
       case TouchEvent::Kind::Swipe: {
+        // Protocol-B swipe: down at start, interpolated moves over durationMs, up at end.
         const int slot = multitouch ? 9 : 0;
-        const int x = ToDevX(ev.x), y = ToDevY(ev.y);
+        const int x0 = ToDevX(ev.x), y0 = ToDevY(ev.y);
+        const int x1 = ToDevX(ev.x2), y1 = ToDevY(ev.y2);
+        int dur = ev.durationMs;
+        if (dur < 1) dur = 1;
+        if (dur > 2000) dur = 2000;
+        const int steps = std::max(1, std::min(30, dur / 10));
         if (multitouch) {
-          EmitMtDown(block, slot, x, y);
+          EmitMtDown(block, slot, x0, y0);
+        } else {
+          EmitStDown(block, x0, y0);
+        }
+        for (int i = 1; i <= steps; ++i) {
+          const float t = static_cast<float>(i) / static_cast<float>(steps);
+          const int xi = x0 + static_cast<int>(std::lround(static_cast<double>(x1 - x0) * t));
+          const int yi = y0 + static_cast<int>(std::lround(static_cast<double>(y1 - y0) * t));
+          if (multitouch) {
+            EmitMtMove(block, slot, xi, yi);
+          } else {
+            EmitStMove(block, xi, yi);
+          }
+          FlushBlock(block);
+          block.clear();
+          SleepMs(dur / steps);
+        }
+        if (multitouch) {
           EmitMtUp(block, slot);
         } else {
-          EmitStDown(block, x, y);
           EmitStUp(block);
         }
         break;
@@ -471,7 +493,9 @@ struct TouchInjector::Impl {
                     std::to_string(ToPxX(p.x0)), std::to_string(ToPxY(p.y0)),
                     std::to_string(ToPxX(p.lastX)), std::to_string(ToPxY(p.lastY)),
                     std::to_string(dur)});
-        } else {
+        } else if (slot != 1) {
+          // Slot 1 is the RMB aim touch; a held-but-still aim must not become an
+          // accidental tap at the anchor when released in input-fallback mode.
           RunInput({"shell", "input", "tap",
                     std::to_string(ToPxX(p.x0)), std::to_string(ToPxY(p.y0))});
         }

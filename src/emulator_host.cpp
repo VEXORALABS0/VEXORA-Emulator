@@ -198,11 +198,102 @@ void HideEmulatorChrome(HWND emuHwnd, DWORD pid) {
   EnumWindows(HideQtSiblingProc, reinterpret_cast<LPARAM>(&ctx));
 }
 
-// Shared between the UI thread and the adb worker callback so a late callback
+// ---------------------------------------------------------------------------
+// Quick-boot snapshot helpers
+// ---------------------------------------------------------------------------
+const char kQuickbootName[] = "quickboot";
+const DWORD kBootPollIntervalMs = 400;     // <= 500 ms boot polling cadence
+const DWORD kBootPollTimeoutMs = 3000;     // bound single adb poll
+const DWORD kInputProbeTimeoutMs = 4000;   // bound one input readiness probe
+const uint64_t kWarmBootWatchdogMs = 45000;
+const DWORD kSnapshotSaveTimeoutMs = 25000;
+
+std::string AvdDirFor(const std::string& avdName) {
+  const std::string cfgPath = AvdConfigPath(avdName);
+  const size_t pos = cfgPath.find_last_of("\\/");
+  return (pos == std::string::npos) ? std::string() : cfgPath.substr(0, pos);
+}
+
+// Signature of every AVD setting that must match the saved snapshot's hardware.ini.
+std::string QuickbootSignature(const AppConfig& cfg) {
+  return FormatString("avd=%s;ram=%d;cores=%d;res=%dx%d;gpu=%s", cfg.avdName.c_str(), cfg.ramMb,
+                      cfg.cores, cfg.width, cfg.height, cfg.gpuMode.c_str());
+}
+
+std::string SnapshotDirFor(const std::string& avdName) {
+  return JoinPath(JoinPath(AvdDirFor(avdName), "snapshots"), kQuickbootName);
+}
+
+std::string SnapshotPbPath(const std::string& avdName) {
+  return JoinPath(SnapshotDirFor(avdName), "snapshot.pb");
+}
+
+std::string SnapshotSigPath(const std::string& avdName) {
+  return JoinPath(AvdDirFor(avdName), "quickboot.sig");
+}
+
+bool SnapshotFilesExist(const std::string& avdName) {
+  return FileExists(SnapshotPbPath(avdName));
+}
+
+bool SnapshotSignatureMatches(const std::string& avdName, const AppConfig& cfg) {
+  std::string sig;
+  if (!ReadTextFile(SnapshotSigPath(avdName), sig)) return false;
+  return TrimWs(sig) == QuickbootSignature(cfg);
+}
+
+bool DeleteDirTree(const std::string& path) {
+  const std::wstring wpath = Widen(path);
+  WIN32_FIND_DATAW fd{};
+  const std::wstring pattern = wpath + L"\\*";
+  HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      const std::wstring name = fd.cFileName;
+      if (name == L"." || name == L"..") continue;
+      const std::wstring child = wpath + L"\\" + name;
+      if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        DeleteDirTree(Narrow(child));
+      } else {
+        SetFileAttributesW(child.c_str(), FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(child.c_str());
+      }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+  }
+  return RemoveDirectoryW(wpath.c_str()) != 0;
+}
+
+bool DeleteQuickbootFiles(const std::string& avdName) {
+  bool ok = true;
+  const std::string snapDir = SnapshotDirFor(avdName);
+  if (DirExists(snapDir) && !DeleteDirTree(snapDir)) ok = false;
+  const std::string sigPath = SnapshotSigPath(avdName);
+  if (FileExists(sigPath)) {
+    SetFileAttributesW(Widen(sigPath).c_str(), FILE_ATTRIBUTE_NORMAL);
+    if (!DeleteFileW(Widen(sigPath).c_str())) ok = false;
+  }
+  return ok;
+}
+
+// Shared between the UI thread and the adb worker callbacks so a late callback
 // never touches a destroyed EmulatorHost::Impl.
 struct BootState {
-  std::atomic<int> flag{0};
-  std::atomic<bool> pending{false};
+  std::atomic<int> flag{0};             // sys.boot_completed == 1 observed
+  std::atomic<bool> pending{false};     // one adb poll job in flight
+  std::atomic<int> adbOnline{0};
+  std::atomic<uint64_t> adbOnlineMs{0};
+  std::atomic<uint64_t> bootCompletedMs{0};
+  std::atomic<int> inputReady{0};
+  std::atomic<uint64_t> inputReadyMs{0};
+  std::atomic<bool> inputPending{false};
+  std::atomic<int> inputAttempts{0};
+};
+
+// Async snapshot save state shared with the adb worker job.
+struct SaveState {
+  std::atomic<bool> inFlight{false};
+  std::atomic<int> pendingResult{0};  // 0 none, 2 ok, 3 failed (consumed by Tick)
 };
 
 }  // namespace
@@ -229,9 +320,18 @@ struct EmulatorHost::Impl {
   uint64_t launchMs = 0;
   uint64_t lastFindMs = 0;
   uint64_t lastBootPollMs = 0;
+  uint64_t lastInputProbeMs = 0;
   uint64_t lastChromeHideMs = 0;
   std::shared_ptr<BootState> boot = std::make_shared<BootState>();
+  std::shared_ptr<SaveState> save = std::make_shared<SaveState>();
   AppConfig cfg;
+  bool launchedWithSnapshot = false;
+  bool snapshotValidAtStart = false;
+  bool warmFallbackDone = false;
+  bool autoSaveScheduled = false;
+  bool adbOnlineLogged = false;
+  bool bootCompletedLogged = false;
+  bool inputReadyLogged = false;
 
   void Log(const std::string& line) {
     if (log) log(line);
@@ -277,6 +377,94 @@ bool EmulatorHost::Init(HWND mainHwnd, const std::string& engineDir, const std::
   return host != nullptr;
 }
 
+bool EmulatorHost::LaunchProcess(bool useSnapshot, std::string& err) {
+  Impl& d = *impl_;
+  const AppConfig& cfg = d.cfg;
+
+  std::vector<std::string> args = {
+      "-avd", cfg.avdName,
+      "-gpu", cfg.gpuMode,
+      "-no-boot-anim",
+  };
+  if (useSnapshot) {
+    // Load the saved quick-boot snapshot; -no-snapshot-save keeps a normal
+    // emulator exit from re-saving behind our explicit bounded save.
+    args.insert(args.end(), {"-snapshot", kQuickbootName, "-no-snapshot-save"});
+  } else {
+    args.insert(args.end(), {"-no-snapshot-load", "-no-snapshot-save"});
+  }
+  args.insert(args.end(), {
+      "-memory", std::to_string(cfg.ramMb),
+      "-cores", std::to_string(cfg.cores),
+      "-no-metrics",
+      "-netdelay", "none",
+      "-netspeed", "full",
+  });
+
+  std::wstring cmd = QuoteArg(Widen(d.emulatorExe));
+  for (const std::string& a : args) {
+    cmd += L' ';
+    cmd += QuoteArg(Widen(a));
+  }
+
+  const std::wstring wEngine = Widen(d.engineDir);
+  SetEnvironmentVariableW(L"ANDROID_SDK_ROOT", wEngine.c_str());
+  SetEnvironmentVariableW(L"ANDROID_HOME", wEngine.c_str());
+
+  std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+  cmdBuf.push_back(L'\0');
+
+  const uint64_t spawnStartMs = NowMs();
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  si.dwFlags = 0;
+  PROCESS_INFORMATION pi{};
+  const BOOL ok = CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                                 wEngine.empty() ? nullptr : wEngine.c_str(), &si, &pi);
+  if (!ok) {
+    const DWORD gle = GetLastError();
+    err = "failed to launch emulator (Win32 error " + std::to_string(gle) + ")";
+    lastError_ = err;
+    d.Log("engine: " + err);
+    return false;
+  }
+  const uint64_t spawnedMs = NowMs() - spawnStartMs;
+
+  CloseHandle(pi.hThread);
+  d.process = pi.hProcess;
+  d.emuPid = pi.dwProcessId;
+  d.windowPid = 0;
+  emuPid_ = pi.dwProcessId;
+
+  embedded_ = false;
+  d.embedded = false;
+  emuHwnd_ = nullptr;
+  d.emuHwnd = nullptr;
+  d.emuPlaced = false;
+  d.visible = true;
+  d.lastVisibleApplied = true;
+  d.boot = std::make_shared<BootState>();
+  d.launchedWithSnapshot = useSnapshot;
+  d.snapshotValidAtStart = useSnapshot;
+  d.autoSaveScheduled = false;
+  d.adbOnlineLogged = false;
+  d.bootCompletedLogged = false;
+  d.inputReadyLogged = false;
+  d.launchMs = spawnStartMs;
+  d.lastFindMs = 0;
+  d.lastBootPollMs = 0;
+  d.lastInputProbeMs = 0;
+  d.lastChromeHideMs = 0;
+  d.lastHostRect = RECT{0, 0, 0, 0};
+  state_ = State::Launching;
+  lastError_.clear();
+
+  d.Log("engine: launching " + Narrow(cmd));
+  d.Log(FormatString("engine: boot stage=spawned elapsedMs=%llu",
+                     static_cast<unsigned long long>(spawnedMs)));
+  return true;
+}
+
 bool EmulatorHost::Start(const AppConfig& cfg, std::string& err) {
   if (!impl_) {
     err = "emulator host not initialized";
@@ -294,72 +482,60 @@ bool EmulatorHost::Start(const AppConfig& cfg, std::string& err) {
 
   d.cfg = cfg;
   d.avdName = cfg.avdName;
+  d.warmFallbackDone = false;
+  d.save->pendingResult.store(0);
 
-  const std::vector<std::string> args = {
-      "-avd", cfg.avdName,
-      "-gpu", cfg.gpuMode,
-      "-no-boot-anim",
-      "-no-snapshot-load",
-      "-no-snapshot-save",
-      "-memory", std::to_string(cfg.ramMb),
-      "-cores", std::to_string(cfg.cores),
-      "-no-metrics",
-      "-netdelay", "none",
-      "-netspeed", "full",
-  };
-
-  std::wstring cmd = QuoteArg(Widen(d.emulatorExe));
-  for (const std::string& a : args) {
-    cmd += L' ';
-    cmd += QuoteArg(Widen(a));
+  bool useSnapshot = false;
+  if (cfg.quickBoot) {
+    if (SnapshotFilesExist(cfg.avdName)) {
+      if (SnapshotSignatureMatches(cfg.avdName, cfg)) {
+        useSnapshot = true;
+      } else {
+        d.Log("engine: quickboot snapshot invalidated (config signature changed)");
+        DeleteQuickbootFiles(cfg.avdName);
+      }
+    }
   }
+  if (useSnapshot) {
+    d.Log("engine: quickboot snapshot found - loading " + std::string(kQuickbootName));
+  }
+  if (!LaunchProcess(useSnapshot, err)) return false;
+  return true;
+}
 
-  const std::wstring wEngine = Widen(d.engineDir);
-  SetEnvironmentVariableW(L"ANDROID_SDK_ROOT", wEngine.c_str());
-  SetEnvironmentVariableW(L"ANDROID_HOME", wEngine.c_str());
-
-  std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
-  cmdBuf.push_back(L'\0');
-
-  STARTUPINFOW si{};
-  si.cb = sizeof(si);
-  si.dwFlags = 0;
-  PROCESS_INFORMATION pi{};
-  const BOOL ok = CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                                 wEngine.empty() ? nullptr : wEngine.c_str(), &si, &pi);
-  if (!ok) {
-    const DWORD gle = GetLastError();
-    err = "failed to launch emulator (Win32 error " + std::to_string(gle) + ")";
-    lastError_ = err;
-    d.Log("engine: " + err);
+bool EmulatorHost::SaveQuickbootSnapshot() {
+  if (!impl_) return false;
+  Impl& d = *impl_;
+  if (state_ != State::Running) {
+    d.Log("engine: quickboot snapshot save skipped (engine not running)");
     return false;
   }
+  if (!d.adb || !d.adb->Configured() || d.adb->Serial().empty()) {
+    d.Log("engine: quickboot snapshot save skipped (adb not configured)");
+    return false;
+  }
+  bool expected = false;
+  if (!d.save->inFlight.compare_exchange_strong(expected, true)) {
+    d.Log("engine: quickboot snapshot save already in progress");
+    return false;
+  }
+  std::string out;
+  const int code = d.adb->Run({"emu", "avd", "snapshot", "save", kQuickbootName}, &out,
+                              kSnapshotSaveTimeoutMs);
+  const bool ok = (code == 0 && out.find("OK") != std::string::npos);
+  if (ok) {
+    WriteTextFile(SnapshotSigPath(d.cfg.avdName), QuickbootSignature(d.cfg));
+  }
+  d.save->inFlight.store(false);
+  d.Log(ok ? "engine: quickboot snapshot saved" : "engine: quickboot snapshot save failed");
+  return ok;
+}
 
-  CloseHandle(pi.hThread);
-  d.process = pi.hProcess;
-  d.emuPid = pi.dwProcessId;
-  d.windowPid = 0;
-  emuPid_ = pi.dwProcessId;
-
-  embedded_ = false;
-  d.embedded = false;
-  emuHwnd_ = nullptr;
-  d.emuHwnd = nullptr;
-  d.emuPlaced = false;
-  d.visible = true;
-  d.lastVisibleApplied = true;
-  d.boot->flag.store(0);
-  d.boot->pending.store(false);
-  d.launchMs = NowMs();
-  d.lastFindMs = 0;
-  d.lastBootPollMs = 0;
-  d.lastChromeHideMs = 0;
-  d.lastHostRect = RECT{0, 0, 0, 0};
-  state_ = State::Launching;
-  lastError_.clear();
-
-  d.Log("engine: launching " + Narrow(cmd));
-  return true;
+bool EmulatorHost::HasQuickbootSnapshot() const {
+  if (!impl_) return false;
+  const Impl& d = *impl_;
+  const AppConfig cfg = d.cfg.avdName.empty() ? AppConfig::Defaults() : d.cfg;
+  return SnapshotFilesExist(cfg.avdName) && SnapshotSignatureMatches(cfg.avdName, cfg);
 }
 
 void EmulatorHost::Stop() {
@@ -367,6 +543,41 @@ void EmulatorHost::Stop() {
   Impl& d = *impl_;
   const bool wasActive = (state_ != State::Stopped) || (d.process != nullptr) || embedded_ ||
                          (d.emuPid != 0) || (d.windowPid != 0) || (d.emuHwnd != nullptr);
+
+  // If an async snapshot save is in flight, let it finish (bounded) before we
+  // terminate the emulator so the saved snapshot is never torn mid-write.
+  if (d.save->inFlight.load()) {
+    const uint64_t waitStart = NowMs();
+    while (d.save->inFlight.load() && NowMs() - waitStart < kSnapshotSaveTimeoutMs) {
+      SleepMs(100);
+    }
+    if (d.save->inFlight.load()) {
+      // Stuck save: the snapshot files can no longer be trusted.
+      DeleteQuickbootFiles(d.cfg.avdName);
+      d.Log("engine: quickboot snapshot save timed out - snapshot invalidated");
+    }
+  }
+
+  // Persist the running guest state (user apps/data) before killing the engine,
+  // but never snapshot a half-booted guest.
+  if (d.cfg.quickBoot && state_ == State::Running && d.adb && d.adb->Configured() &&
+      !d.adb->Serial().empty()) {
+    bool expected = false;
+    if (d.save->inFlight.compare_exchange_strong(expected, true)) {
+      std::string out;
+      const int code = d.adb->Run({"emu", "avd", "snapshot", "save", kQuickbootName}, &out,
+                                  kSnapshotSaveTimeoutMs);
+      const bool ok = (code == 0 && out.find("OK") != std::string::npos);
+      if (ok) {
+        WriteTextFile(SnapshotSigPath(d.cfg.avdName), QuickbootSignature(d.cfg));
+        d.Log("engine: quickboot snapshot persisted on stop");
+      } else {
+        d.Log("engine: quickboot snapshot save on stop failed");
+      }
+      d.save->inFlight.store(false);
+      d.save->pendingResult.store(0);
+    }
+  }
 
   // Synchronous process-tree termination is the primary stop path (async adb
   // `emu kill` is only best-effort and never runs if the app is exiting).
@@ -402,10 +613,10 @@ void EmulatorHost::Stop() {
   d.windowPid = 0;
   d.emuPlaced = false;
   d.lastHostRect = RECT{0, 0, 0, 0};
-  d.boot->flag.store(0);
-  d.boot->pending.store(false);
+  d.boot = std::make_shared<BootState>();
   d.visible = true;
   d.lastVisibleApplied = true;
+  d.launchedWithSnapshot = false;
 
   if (wasActive) d.Log("engine: stopped");
 }
@@ -457,10 +668,66 @@ void EmulatorHost::Tick(RECT canvasPx) {
     if (reason) d.Log(std::string("engine: ") + reason);
   };
 
+  // Warm-launch failure path: drop the unusable snapshot, kill whatever is
+  // left, and relaunch cold with the same config.
+  auto fallbackToCold = [this, &d](const std::string& reason) {
+    d.Log("engine: quickboot load failed (" + reason + "); falling back to cold boot");
+    DeleteQuickbootFiles(d.cfg.avdName);
+    if (d.process) {
+      if (WaitForSingleObject(d.process, 0) != WAIT_OBJECT_0) TerminateProcess(d.process, 1);
+      WaitForSingleObject(d.process, 300);
+      CloseHandle(d.process);
+      d.process = nullptr;
+    }
+    if (d.emuPid != 0) KillPidTree(d.emuPid);
+    if (d.windowPid != 0 && d.windowPid != d.emuPid) KillPidTree(d.windowPid);
+    if (d.hostHwnd && IsWindow(d.hostHwnd)) ShowWindow(d.hostHwnd, SW_HIDE);
+    d.embedded = false;
+    d.emuHwnd = nullptr;
+    d.emuPlaced = false;
+    d.emuPid = 0;
+    d.windowPid = 0;
+    d.lastHostRect = RECT{0, 0, 0, 0};
+    embedded_ = false;
+    emuHwnd_ = nullptr;
+    emuPid_ = 0;
+    d.warmFallbackDone = true;
+    d.launchedWithSnapshot = false;
+    std::string launchErr;
+    if (!LaunchProcess(false, launchErr)) {
+      state_ = State::Failed;
+      lastError_ = launchErr;
+      d.Log("engine: cold boot fallback failed: " + launchErr);
+    }
+  };
+
+  // --- Stage / async-save logging (values recorded on the adb worker) ----
+  if (!d.adbOnlineLogged && d.boot->adbOnline.load() == 1) {
+    d.adbOnlineLogged = true;
+    d.Log(FormatString("engine: boot stage=adb-online elapsedMs=%llu",
+                       static_cast<unsigned long long>(d.boot->adbOnlineMs.load())));
+  }
+  if (!d.inputReadyLogged && d.boot->inputReady.load() == 1) {
+    d.inputReadyLogged = true;
+    d.Log(FormatString("engine: boot stage=input_ready elapsedMs=%llu",
+                       static_cast<unsigned long long>(d.boot->inputReadyMs.load())));
+  }
+  const int saveResult = d.save->pendingResult.exchange(0);
+  if (saveResult == 2) {
+    d.Log("engine: quickboot snapshot saved");
+  } else if (saveResult == 3) {
+    d.Log("engine: quickboot snapshot save failed");
+  }
+
   bool forcePlace = false;
 
   // --- State machine ------------------------------------------------------
   if (state_ == State::Launching) {
+    if (d.launchedWithSnapshot && !d.warmFallbackDone && d.boot->bootCompletedMs.load() == 0 &&
+        now - d.launchMs > kWarmBootWatchdogMs) {
+      fallbackToCold("watchdog expired waiting for emulator window");
+      return;
+    }
     HWND discovered = nullptr;
     bool ranFind = false;
     if (d.lastFindMs == 0 || now - d.lastFindMs >= 500) {
@@ -508,13 +775,23 @@ void EmulatorHost::Tick(RECT canvasPx) {
       d.lastBootPollMs = 0;
       forcePlace = true;
       d.Log("engine: embedded emulator window");
+      d.Log(FormatString("engine: boot stage=embedded elapsedMs=%llu",
+                         static_cast<unsigned long long>(now > d.launchMs ? now - d.launchMs : 0)));
     } else if (ranFind) {
       // Only test exit/timeout on the ticks where discovery ran.
       if (d.process && WaitForSingleObject(d.process, 0) == WAIT_OBJECT_0) {
+        if (d.launchedWithSnapshot && !d.warmFallbackDone && d.boot->bootCompletedMs.load() == 0) {
+          fallbackToCold("emulator exited before opening its window");
+          return;
+        }
         state_ = State::Failed;
         lastError_ = "emulator exited before opening its window";
         d.Log("engine: " + lastError_);
       } else if (now - d.launchMs > 120000) {
+        if (d.launchedWithSnapshot && !d.warmFallbackDone && d.boot->bootCompletedMs.load() == 0) {
+          fallbackToCold("timed out waiting for emulator window");
+          return;
+        }
         state_ = State::Failed;
         lastError_ = "timed out waiting for emulator window";
         d.Log("engine: " + lastError_);
@@ -522,31 +799,111 @@ void EmulatorHost::Tick(RECT canvasPx) {
     }
   } else if (state_ == State::Booting || state_ == State::Running) {
     if (embedded_ && d.emuHwnd && !IsWindow(d.emuHwnd)) {
+      if (d.launchedWithSnapshot && !d.warmFallbackDone && d.boot->bootCompletedMs.load() == 0) {
+        fallbackToCold("emulator exited during snapshot resume");
+        return;
+      }
       clearEmbedded("emulator exited");
     } else if (d.process && WaitForSingleObject(d.process, 0) == WAIT_OBJECT_0) {
+      if (d.launchedWithSnapshot && !d.warmFallbackDone && d.boot->bootCompletedMs.load() == 0) {
+        fallbackToCold("emulator exited during snapshot resume");
+        return;
+      }
       clearEmbedded("emulator exited");
+    }
+    if (state_ == State::Booting && d.launchedWithSnapshot && !d.warmFallbackDone &&
+        d.boot->bootCompletedMs.load() == 0 && now - d.launchMs > kWarmBootWatchdogMs) {
+      fallbackToCold("watchdog 45000 ms exceeded without boot_completed");
+      return;
     }
   }
 
-  // --- Boot detection -----------------------------------------------------
-  if (state_ == State::Booting) {
-    if (d.boot->flag.load() == 1) {
-      state_ = State::Running;
+  // --- Boot detection & adb polling (<= 500 ms cadence) -------------------
+  const bool pollingActive = (state_ == State::Launching || state_ == State::Booting);
+  if (pollingActive && d.adb && d.adb->Configured() && !d.boot->pending.load() &&
+      (d.lastBootPollMs == 0 || now - d.lastBootPollMs >= kBootPollIntervalMs)) {
+    d.lastBootPollMs = now;
+    d.boot->pending.store(true);
+    std::shared_ptr<BootState> boot = d.boot;
+    const uint64_t startMs = d.launchMs;
+    AdbBridge* adb = d.adb;
+    adb->EnqueueJob([adb, boot, startMs]() {
+      std::string out;
+      bool device = (boot->adbOnline.load() != 0);
+      if (!device) {
+        const int code = adb->Run({"get-state"}, &out, kBootPollTimeoutMs);
+        if (code == 0 && TrimWs(out) == "device") {
+          boot->adbOnlineMs.store(NowMs() - startMs);
+          boot->adbOnline.store(1);
+          device = true;
+        }
+      }
+      if (device && boot->bootCompletedMs.load() == 0) {
+        out.clear();
+        const int code = adb->Run({"shell", "getprop", "sys.boot_completed"}, &out, kBootPollTimeoutMs);
+        const std::string trimmed = TrimWs(out);
+        if (code == 0 && !trimmed.empty() && trimmed[0] == '1') {
+          boot->bootCompletedMs.store(NowMs() - startMs);
+          boot->flag.store(1);
+        }
+      }
+      boot->pending.store(false);
+    });
+  }
+
+  if (state_ == State::Booting && d.boot->flag.load() == 1) {
+    if (!d.bootCompletedLogged) {
+      d.bootCompletedLogged = true;
+      d.Log(FormatString("engine: boot stage=boot_completed elapsedMs=%llu",
+                         static_cast<unsigned long long>(d.boot->bootCompletedMs.load())));
       d.Log("engine: Android boot completed");
-    } else if (d.adb && !d.boot->pending.load() &&
-               (d.lastBootPollMs == 0 || now - d.lastBootPollMs >= 1500)) {
-      d.lastBootPollMs = now;
-      d.boot->pending.store(true);
-      std::shared_ptr<BootState> boot = d.boot;
-      d.adb->Enqueue({"shell", "getprop", "sys.boot_completed"},
-                     [boot](int /*exitCode*/, const std::string& out) {
-                       boot->pending.store(false);
-                       const std::string trimmed = TrimWs(out);
-                       if (!trimmed.empty() && trimmed[0] == '1') {
-                         boot->flag.store(1);
-                       }
-                     });
     }
+    state_ = State::Running;
+    // First cold boot or invalidated snapshot: capture a fresh quick-boot
+    // snapshot asynchronously once Android is fully up.
+    if (d.cfg.quickBoot && !d.snapshotValidAtStart && !d.autoSaveScheduled && d.adb &&
+        d.adb->Configured() && !d.adb->Serial().empty()) {
+      d.autoSaveScheduled = true;
+      bool expected = false;
+      if (d.save->inFlight.compare_exchange_strong(expected, true)) {
+        std::shared_ptr<SaveState> save = d.save;
+        const std::string avdName = d.cfg.avdName;
+        const std::string sig = QuickbootSignature(d.cfg);
+        AdbBridge* adb = d.adb;
+        adb->EnqueueJob([adb, save, avdName, sig]() {
+          std::string out;
+          const int code = adb->Run({"emu", "avd", "snapshot", "save", kQuickbootName}, &out,
+                                    kSnapshotSaveTimeoutMs);
+          const bool ok = (code == 0 && out.find("OK") != std::string::npos);
+          if (ok) WriteTextFile(SnapshotSigPath(avdName), sig);
+          save->pendingResult.store(ok ? 2 : 3);
+          save->inFlight.store(false);
+        });
+      }
+    }
+  }
+
+  // Input readiness probe: once Android reports boot_completed, a successful
+  // `input keyevent 0` proves the input service answers adb injection.
+  if (d.bootCompletedLogged && !d.inputReadyLogged && d.boot->inputReady.load() == 0 &&
+      d.adb && d.adb->Configured() && !d.adb->Serial().empty() &&
+      !d.boot->inputPending.load() && d.boot->inputAttempts.load() < 12 &&
+      (d.lastInputProbeMs == 0 || now - d.lastInputProbeMs >= kBootPollIntervalMs)) {
+    d.lastInputProbeMs = now;
+    d.boot->inputPending.store(true);
+    d.boot->inputAttempts.fetch_add(1);
+    std::shared_ptr<BootState> boot = d.boot;
+    const uint64_t startMs = d.launchMs;
+    AdbBridge* adb = d.adb;
+    adb->EnqueueJob([adb, boot, startMs]() {
+      std::string out;
+      const int code = adb->Run({"shell", "input", "keyevent", "0"}, &out, kInputProbeTimeoutMs);
+      if (code == 0) {
+        boot->inputReadyMs.store(NowMs() - startMs);
+        boot->inputReady.store(1);
+      }
+      boot->inputPending.store(false);
+    });
   }
 
   // --- Emulator child placement -------------------------------------------

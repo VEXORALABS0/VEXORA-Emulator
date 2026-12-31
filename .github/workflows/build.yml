@@ -47,6 +47,12 @@ jobs:
           Copy-Item 'setup_engine.ps1' 'dist\setup_engine.ps1' -Force
           Copy-Item 'README.md' 'dist\README.md' -Force
           Copy-Item 'profiles' 'dist\profiles' -Recurse -Force
+          New-Item -ItemType Directory -Force -Path 'dist\assets' | Out-Null
+          Copy-Item 'assets\vexora_logo.png','assets\vexora_logo_red.png','assets\vexora_launcher_icon.png','assets\vexora_wallpaper.png','assets\vexora.ico','assets\vexora-home.apk' 'dist\assets' -Force -ErrorAction SilentlyContinue
+          if (Test-Path 'tools') {
+            New-Item -ItemType Directory -Force -Path 'dist\tools' | Out-Null
+            Copy-Item 'tools\verify_shell.ps1','tools\verify_input.ps1','tools\verify_settings.ps1','tools\verify_fullscreen.ps1','tools\verify_upgrade.ps1' 'dist\tools' -Force -ErrorAction SilentlyContinue
+          }
           New-Item -ItemType Directory -Force -Path 'dist\screenshots' | Out-Null
           New-Item -ItemType Directory -Force -Path 'dist\logs' | Out-Null
           Compress-Archive -Path 'dist\*' -DestinationPath 'Vexora-Windows-x64.zip' -Force

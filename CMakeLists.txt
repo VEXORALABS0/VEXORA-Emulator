@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(VexoraEmulator VERSION 1.0.0 LANGUAGES CXX)
+project(VexoraEmulator VERSION 1.0.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,12 +49,18 @@ set(VEXORA_SOURCES
   src/keymapper.cpp
   src/ui_theme.cpp
   src/sidebar.cpp
-  src/overlay_ui.cpp)
+  src/overlay_ui.cpp
+  src/guest_ui.cpp)
 
-add_executable(Vexora WIN32 ${VEXORA_SOURCES} ${IMGUI_SOURCES})
+# Win32 resource script: app icon id 101 (IDI_APPICON) + VERSIONINFO.
+# The RC compiler resolves "vexora.ico" relative to assets/.
+set(VEXORA_RC "${CMAKE_CURRENT_SOURCE_DIR}/assets/vexora.rc")
+
+add_executable(Vexora WIN32 ${VEXORA_SOURCES} ${IMGUI_SOURCES} ${VEXORA_RC})
 
 target_include_directories(Vexora PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
+  "${CMAKE_CURRENT_SOURCE_DIR}/assets"
   "${IMGUI_DIR}"
   "${IMGUI_DIR}/backends")
 
@@ -80,6 +86,7 @@ endif()
 # Stage runtime data folders next to Vexora.exe so a build-tree launch works.
 add_custom_command(TARGET Vexora POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/profiles" "$<TARGET_FILE_DIR:Vexora>/profiles"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:Vexora>/assets"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Vexora>/screenshots"
   COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:Vexora>/logs"
   COMMENT "Staging VEXORA runtime folders")

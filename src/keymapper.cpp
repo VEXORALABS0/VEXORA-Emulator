@@ -148,6 +148,15 @@ bool Keymapper::HandleRawInput(HRAWINPUT raw) {
 
 void Keymapper::Update(float dt) {
   if (!enabled_) return;
+  // Re-assert the cursor clip while aiming: a fullscreen toggle or window move can
+  // drop the old clip rect, and aim deltas must stay inside the viewport.
+  if (AimActive() && !overlay_) {
+    const UINT64 now = GetTickCount64();
+    if (now - lastCursorClip_ >= 200) {
+      ClipToViewport(hwnd_, viewport_);
+      lastCursorClip_ = (now != 0) ? now : 1;
+    }
+  }
   TickDpad();
   TickAim(dt);
 }

@@ -50,6 +50,7 @@ struct AppConfig {
   bool vsync = true;
   bool showFps = true;
   bool highFrameRate = false;
+  bool quickBoot = true;     // "quickBoot": use the saved quick-boot snapshot when present
 
   static AppConfig Defaults();
   static bool Load(const std::string& path, AppConfig& out);

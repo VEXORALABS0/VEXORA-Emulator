@@ -25,7 +25,7 @@ class AdbBridge {
 
   const std::string& Serial() const { return serial_; }
   const std::string& AdbPath() const { return adbPath_; }
-  bool Configured() const { return !adbPath_.empty(); }
+  bool Configured() const;  // thread-safe: locks the bridge mutex
 
   // "adb -s <serial> <args...>" as a quoted wide command line.
   std::wstring BuildCmdLine(const std::vector<std::string>& args) const;

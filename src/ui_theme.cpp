@@ -1,6 +1,8 @@
-// VEXORA Emulator - theme + vector icon renderer (Dear ImGui draw list, no image assets).
+// VEXORA Emulator - theme + vector icon renderer + textured VEXORA emblem.
 #include "ui_theme.h"
 #include "common.h"
+#include "main_window.h"
+#include "logo_asset.h"
 #include <cmath>
 #include <cstdint>
 
@@ -11,6 +13,7 @@ ImFont* g_fontUi = nullptr;
 ImFont* g_fontBold = nullptr;
 ImFont* g_fontTitle = nullptr;
 ImFont* g_fontMono = nullptr;
+ImTextureID g_logoTex = 0;
 
 ImFont* TryLoad(const char* file, float px) {
   std::string path = std::string("C:\\Windows\\Fonts\\") + file;
@@ -126,17 +129,32 @@ ImFont* FontBold() { return g_fontBold ? g_fontBold : ImGui::GetFont(); }
 ImFont* FontTitle() { return g_fontTitle ? g_fontTitle : ImGui::GetFont(); }
 ImFont* FontMono() { return g_fontMono ? g_fontMono : ImGui::GetFont(); }
 
-void DrawLogo(ImDrawList* dl, ImVec2 c, float size) {
+void LoadAssets() {
+  if (g_logoTex != 0) return;
+  g_logoTex = CreateTextureRGBA(vx::asset::kLogoRgba, vx::asset::kLogoWidth, vx::asset::kLogoHeight);
+}
+
+bool LogoReady() { return g_logoTex != 0; }
+
+void DrawLogo(ImDrawList* dl, ImVec2 c, float size, ImU32 tint) {
   const float h = size * 0.5f;
+  if (g_logoTex != 0) {
+    // Real emblem: white pixels, alpha = coverage. Tint at draw time.
+    dl->AddImage(g_logoTex, ImVec2(c.x - h, c.y - h), ImVec2(c.x + h, c.y + h),
+                 ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
+    return;
+  }
+  // Vector fallback: hexagon ring + "V" chevron.
+  const bool plainWhite = (tint == IM_COL32(255, 255, 255, 255));
+  const ImU32 ring = plainWhite ? kOrange : tint;
+  const ImU32 mark = plainWhite ? kText : tint;
   auto P = [&](float x, float y) { return ImVec2(c.x + x * h, c.y + y * h); };
-  // Outer hexagon ring.
   ImVec2 hex[6] = {P(0.0f, -0.95f), P(0.86f, -0.48f), P(0.86f, 0.48f),
                    P(0.0f, 0.95f), P(-0.86f, 0.48f), P(-0.86f, -0.48f)};
-  dl->AddConvexPolyFilled(hex, 6, WithAlpha(kOrange, 44));
-  dl->AddPolyline(hex, 6, kOrange, ImDrawFlags_Closed, 2.0f);
-  // Inner "V" chevron in bright white.
+  dl->AddConvexPolyFilled(hex, 6, WithAlpha(ring, 44));
+  dl->AddPolyline(hex, 6, ring, ImDrawFlags_Closed, 2.0f);
   ImVec2 v[3] = {P(-0.42f, -0.34f), P(0.0f, 0.40f), P(0.42f, -0.34f)};
-  dl->AddPolyline(v, 3, kText, 0, 3.0f);
+  dl->AddPolyline(v, 3, mark, 0, 3.0f);
 }
 
 void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color, float thickness) {
@@ -385,6 +403,71 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
       L(0.34f, 0.34f, 0.34f, 0.68f);    L(0.34f, 0.68f, 0.68f, 0.68f);
       break;
     }
+    case Icon::More: {
+      CF(-0.62f, 0.0f, 0.13f);
+      CF(0.0f, 0.0f, 0.13f);
+      CF(0.62f, 0.0f, 0.13f);
+      break;
+    }
+    case Icon::Wrench: {
+      // Diagonal handle + open jaw ring.
+      L(-0.68f, 0.68f, 0.16f, -0.16f);
+      dl->PathArcTo(P(0.42f, -0.42f), 0.34f * h, -2.55f, 1.35f, 20);
+      dl->PathStroke(color, 0, t);
+      break;
+    }
+    case Icon::Power: {
+      dl->PathArcTo(center, 0.66f * h, -1.05f, 4.19f, 30);
+      dl->PathStroke(color, 0, t);
+      L(0.0f, -0.86f, 0.0f, -0.06f);
+      break;
+    }
+    case Icon::Restart: {
+      dl->PathArcTo(center, 0.66f * h, -2.6f, 1.1f, 26);
+      dl->PathStroke(color, 0, t);
+      // Arrow head at the arc start (upper-left, angle -2.6).
+      float ax = center.x + std::cos(-2.6f) * 0.66f * h;
+      float ay = center.y + std::sin(-2.6f) * 0.66f * h;
+      dl->AddTriangleFilled(ImVec2(ax - 0.26f * h, ay + 0.04f * h), ImVec2(ax + 0.14f * h, ay - 0.18f * h),
+                            ImVec2(ax + 0.08f * h, ay + 0.26f * h), color);
+      break;
+    }
+    case Icon::Volume: {
+      ImVec2 spk[7] = {P(-0.88f, -0.26f), P(-0.48f, -0.26f), P(-0.04f, -0.74f), P(-0.04f, 0.74f),
+                       P(-0.48f, 0.26f), P(-0.88f, 0.26f), P(-0.88f, -0.26f)};
+      dl->AddPolyline(spk, 7, color, 0, t);
+      dl->PathArcTo(P(0.0f, 0.0f), 0.42f * h, -0.85f, 0.85f, 14);
+      dl->PathStroke(color, 0, t);
+      break;
+    }
+    case Icon::ChevronUp: {
+      ImVec2 pts[3] = {P(-0.55f, 0.25f), P(0.0f, -0.32f), P(0.55f, 0.25f)};
+      dl->AddPolyline(pts, 3, color, 0, t);
+      break;
+    }
+    case Icon::Snapshot: {
+      // Down-arrow into a tray: save snapshot.
+      L(0.0f, -0.78f, 0.0f, 0.20f);
+      ImVec2 a[3] = {P(-0.34f, -0.08f), P(0.0f, 0.26f), P(0.34f, -0.08f)};
+      dl->AddPolyline(a, 3, color, 0, t);
+      L(-0.72f, 0.52f, -0.72f, 0.80f);
+      L(-0.72f, 0.80f, 0.72f, 0.80f);
+      L(0.72f, 0.80f, 0.72f, 0.52f);
+      break;
+    }
+    case Icon::Folder: {
+      ImVec2 fold[7] = {P(-0.86f, -0.60f), P(-0.24f, -0.60f), P(-0.08f, -0.38f),
+                        P(0.86f, -0.38f), P(0.86f, 0.66f), P(-0.86f, 0.66f), P(-0.86f, -0.60f)};
+      dl->AddPolyline(fold, 7, color, 0, t);
+      break;
+    }
+    case Icon::Apps: {
+      RF(-0.76f, -0.76f, -0.16f, -0.16f, 0.10f);
+      RF(0.16f, -0.76f, 0.76f, -0.16f, 0.10f);
+      RF(-0.76f, 0.16f, -0.16f, 0.76f, 0.10f);
+      RF(0.16f, 0.16f, 0.76f, 0.76f, 0.10f);
+      break;
+    }
   }
 }
 
@@ -396,7 +479,8 @@ bool AccentButton(const char* label, ImVec2 size, ImU32 accent, bool enabled) {
   ImGui::PushStyleColor(ImGuiCol_Button, base);
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hov);
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, act);
-  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.055f, 0.065f, 0.085f, 1.0f));
+  ImGui::PushStyleColor(ImGuiCol_Text, accent == kWarn ? ImVec4(0.055f, 0.065f, 0.085f, 1.0f)
+                                                         : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(16, 8));
   if (ImFont* f = FontBold()) ImGui::PushFont(f);
   if (!enabled) ImGui::BeginDisabled();

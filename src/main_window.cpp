@@ -1,4 +1,4 @@
-// VEXORA Emulator - borderless Win32 window, DirectX 11 swapchain, ImGui frame loop.
+// VEXORA Emulator - borderless Win32 window, DirectX 11 flip-model swapchain, ImGui frame loop.
 #include "main_window.h"
 #include "app.h"
 #include "ui_theme.h"
@@ -6,6 +6,7 @@
 #include <chrono>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <dxgi1_3.h>  // IDXGISwapChain2 (waitable frame latency) lives here in MinGW headers
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -30,7 +31,16 @@ namespace {
 ID3D11Device* g_device = nullptr;
 ID3D11DeviceContext* g_context = nullptr;
 IDXGISwapChain* g_swap = nullptr;
+IDXGISwapChain2* g_swap2 = nullptr;
 ID3D11RenderTargetView* g_rtv = nullptr;
+HANDLE g_frameWaitable = nullptr;  // owned by the swapchain; do not CloseHandle
+UINT g_swapFlags = 0;
+bool g_usingFlip = false;
+bool g_deviceLost = false;
+bool g_trimmedWorkingSet = false;
+bool g_pendingResize = false;
+UINT g_pendingWidth = 0;
+UINT g_pendingHeight = 0;
 App* g_app = nullptr;
 HWND g_hwnd = nullptr;
 bool g_running = true;
@@ -50,33 +60,13 @@ void CleanupRenderTarget() {
   }
 }
 
-bool CreateDeviceD3D(HWND hwnd) {
-  DXGI_SWAP_CHAIN_DESC sd{};
-  sd.BufferCount = 2;
-  sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-  sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-  sd.OutputWindow = hwnd;
-  sd.SampleDesc.Count = 1;
-  sd.Windowed = TRUE;
-  sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-
-  const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
-  D3D_FEATURE_LEVEL got{};
-  HRESULT hr = D3D11CreateDeviceAndSwapChain(
-      nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &sd, &g_swap,
-      &g_device, &got, &g_context);
-  if (FAILED(hr)) {
-    // Software rasterizer fallback so the shell still opens on VMs / headless GPUs.
-    hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 2,
-                                       D3D11_SDK_VERSION, &sd, &g_swap, &g_device, &got, &g_context);
-  }
-  if (FAILED(hr)) return false;
-  CreateRenderTarget();
-  return g_rtv != nullptr;
-}
-
-void CleanupDeviceD3D() {
+void ReleaseDeviceResources() {
   CleanupRenderTarget();
+  g_frameWaitable = nullptr;  // lifetime is tied to the swapchain
+  if (g_swap2) {
+    g_swap2->Release();
+    g_swap2 = nullptr;
+  }
   if (g_swap) {
     g_swap->Release();
     g_swap = nullptr;
@@ -89,6 +79,170 @@ void CleanupDeviceD3D() {
     g_device->Release();
     g_device = nullptr;
   }
+  g_swapFlags = 0;
+  g_usingFlip = false;
+}
+
+// Binds freshly created device + swapchain globals, enables low-latency waitable
+// pacing where supported, and creates the back-buffer RTV.
+bool BindSwapChain() {
+  g_swap2 = nullptr;
+  g_frameWaitable = nullptr;
+  if (g_usingFlip) {
+    if (SUCCEEDED(g_swap->QueryInterface(IID_PPV_ARGS(&g_swap2))) && g_swap2) {
+      g_swap2->SetMaximumFrameLatency(1);
+      if (g_swapFlags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) {
+        g_frameWaitable = g_swap2->GetFrameLatencyWaitableObject();
+      }
+    }
+  }
+  CreateRenderTarget();
+  if (!g_rtv) {
+    ReleaseDeviceResources();
+    return false;
+  }
+  return true;
+}
+
+// Modern path (Windows 8+): IDXGIFactory2::CreateSwapChainForHwnd with the DXGI flip
+// model so DWM composites directly instead of the legacy blt model.
+bool CreateFlipDeviceAndSwapChain(HWND hwnd, D3D_DRIVER_TYPE driver, DXGI_SWAP_EFFECT effect,
+                                  UINT flags) {
+  const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
+  D3D_FEATURE_LEVEL got{};
+  ID3D11Device* dev = nullptr;
+  ID3D11DeviceContext* ctx = nullptr;
+  HRESULT hr = D3D11CreateDevice(nullptr, driver, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &dev, &got,
+                                 &ctx);
+  if (FAILED(hr) || !dev || !ctx) {
+    if (dev) dev->Release();
+    if (ctx) ctx->Release();
+    return false;
+  }
+
+  IDXGIDevice* dxgiDevice = nullptr;
+  IDXGIAdapter* adapter = nullptr;
+  IDXGIFactory2* factory2 = nullptr;
+  IDXGISwapChain1* swap1 = nullptr;
+  if (SUCCEEDED(dev->QueryInterface(IID_PPV_ARGS(&dxgiDevice))) && dxgiDevice &&
+      SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) && adapter &&
+      SUCCEEDED(adapter->GetParent(IID_PPV_ARGS(&factory2))) && factory2) {
+    DXGI_SWAP_CHAIN_DESC1 sd{};
+    sd.Width = 0;   // use the window's client area
+    sd.Height = 0;
+    sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.Stereo = FALSE;
+    sd.SampleDesc.Count = 1;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.BufferCount = 2;
+    sd.Scaling = DXGI_SCALING_STRETCH;
+    sd.SwapEffect = effect;
+    sd.AlphaMode = DXGI_ALPHA_MODE_UNSPECIFIED;
+    sd.Flags = flags;
+    hr = factory2->CreateSwapChainForHwnd(dev, hwnd, &sd, nullptr, nullptr, &swap1);
+    if (SUCCEEDED(hr) && swap1) {
+      factory2->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+    }
+  }
+  if (factory2) factory2->Release();
+  if (adapter) adapter->Release();
+  if (dxgiDevice) dxgiDevice->Release();
+
+  if (!swap1) {
+    ctx->Release();
+    dev->Release();
+    return false;
+  }
+
+  g_device = dev;
+  g_context = ctx;
+  g_swap = swap1;  // IDXGISwapChain1 derives from IDXGISwapChain
+  g_swapFlags = flags;
+  g_usingFlip = true;
+  return BindSwapChain();
+}
+
+// Legacy path (Windows 7 / DXGI 1.1): blt-model DISCARD swapchain.
+bool CreateLegacyDeviceAndSwapChain(HWND hwnd, D3D_DRIVER_TYPE driver) {
+  DXGI_SWAP_CHAIN_DESC sd{};
+  sd.BufferCount = 2;
+  sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+  sd.OutputWindow = hwnd;
+  sd.SampleDesc.Count = 1;
+  sd.Windowed = TRUE;
+  sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+
+  const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
+  D3D_FEATURE_LEVEL got{};
+  IDXGISwapChain* swap = nullptr;
+  ID3D11Device* dev = nullptr;
+  ID3D11DeviceContext* ctx = nullptr;
+  HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, driver, nullptr, 0, levels, 2, D3D11_SDK_VERSION,
+                                             &sd, &swap, &dev, &got, &ctx);
+  if (FAILED(hr) || !swap || !dev || !ctx) {
+    if (swap) swap->Release();
+    if (dev) dev->Release();
+    if (ctx) ctx->Release();
+    return false;
+  }
+  g_swap = swap;
+  g_device = dev;
+  g_context = ctx;
+  g_swapFlags = 0;
+  g_usingFlip = false;
+  return BindSwapChain();
+}
+
+bool CreateDeviceD3D(HWND hwnd) {
+  // FLIP_DISCARD -> FLIP_SEQUENTIAL, each first with the frame-latency waitable flag and
+  // then without it (very old Win10 drivers reject the flag). DISCARD is the final
+  // compatibility fallback. Hardware is tried before the WARP software rasterizer.
+  struct FlipAttempt {
+    DXGI_SWAP_EFFECT effect;
+    UINT flags;
+  };
+  const FlipAttempt attempts[] = {
+      {DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT},
+      {DXGI_SWAP_EFFECT_FLIP_DISCARD, 0},
+      {DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT},
+      {DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 0},
+  };
+  const D3D_DRIVER_TYPE drivers[] = {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+
+  for (D3D_DRIVER_TYPE driver : drivers) {
+    for (const FlipAttempt& attempt : attempts) {
+      if (CreateFlipDeviceAndSwapChain(hwnd, driver, attempt.effect, attempt.flags)) return true;
+    }
+  }
+  for (D3D_DRIVER_TYPE driver : drivers) {
+    if (CreateLegacyDeviceAndSwapChain(hwnd, driver)) return true;
+  }
+  return false;
+}
+
+bool ResizeSwapChain(UINT w, UINT h) {
+  if (!g_swap || !g_device) return false;
+  CleanupRenderTarget();
+  // Flip-model swapchains require ResizeBuffers to pass the same flags used at creation
+  // (including FRAME_LATENCY_WAITABLE_OBJECT).
+  const HRESULT hr = g_swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, g_swapFlags);
+  if (FAILED(hr)) {
+    g_deviceLost = true;
+    return false;
+  }
+  CreateRenderTarget();
+  if (!g_rtv) g_deviceLost = true;
+  return g_rtv != nullptr;
+}
+
+bool RebuildRenderer(HWND hwnd) {
+  // ImGui's DX11 backend must drop its device objects before the device goes away.
+  ImGui_ImplDX11_Shutdown();
+  ReleaseDeviceResources();
+  if (!CreateDeviceD3D(hwnd)) return false;
+  if (!ImGui_ImplDX11_Init(g_device, g_context)) return false;
+  return true;
 }
 
 bool HasApkExtension(const std::wstring& path) {
@@ -186,7 +340,7 @@ LRESULT CALLBACK VexoraWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
       const bool left = p.x >= r.left && p.x < r.left + border;
       const bool right = p.x <= r.right && p.x > r.right - border;
       const bool top = p.y >= r.top && p.y < r.top + border;
-      const bool bottom = p.y <= r.bottom && p.y > r.bottom - border;
+      const bool bottom = p.y >= r.bottom && p.y > r.bottom - border;
       if (top && left) return HTTOPLEFT;
       if (top && right) return HTTOPRIGHT;
       if (bottom && left) return HTBOTTOMLEFT;
@@ -209,13 +363,15 @@ LRESULT CALLBACK VexoraWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
       break;
     }
     case WM_SIZE: {
+      // Defer ResizeBuffers to the render loop so it happens once per size change and
+      // never re-enters while the window is mid-resize or minimized.
       if (wParam != SIZE_MINIMIZED && g_swap && g_device) {
         const UINT w = LOWORD(lParam);
         const UINT h = HIWORD(lParam);
         if (w > 0 && h > 0) {
-          CleanupRenderTarget();
-          g_swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
-          CreateRenderTarget();
+          g_pendingWidth = w;
+          g_pendingHeight = h;
+          g_pendingResize = true;
         }
       }
       break;
@@ -236,6 +392,45 @@ LRESULT CALLBACK VexoraWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 }
 
 }  // namespace
+
+ImTextureID CreateTextureRGBA(const unsigned char* rgba, int w, int h) {
+  if (!g_device || !rgba || w <= 0 || h <= 0) return static_cast<ImTextureID>(0);
+  D3D11_TEXTURE2D_DESC desc{};
+  desc.Width = static_cast<UINT>(w);
+  desc.Height = static_cast<UINT>(h);
+  desc.MipLevels = 1;
+  desc.ArraySize = 1;
+  desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.SampleDesc.Count = 1;
+  desc.Usage = D3D11_USAGE_IMMUTABLE;
+  desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+  D3D11_SUBRESOURCE_DATA init{};
+  init.pSysMem = rgba;
+  init.SysMemPitch = static_cast<UINT>(w) * 4u;
+
+  ID3D11Texture2D* texture = nullptr;
+  if (FAILED(g_device->CreateTexture2D(&desc, &init, &texture)) || !texture) {
+    return static_cast<ImTextureID>(0);
+  }
+
+  D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+  srvDesc.Format = desc.Format;
+  srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+  srvDesc.Texture2D.MipLevels = 1;
+  ID3D11ShaderResourceView* srv = nullptr;
+  const HRESULT hr = g_device->CreateShaderResourceView(texture, &srvDesc, &srv);
+  texture->Release();
+  if (FAILED(hr) || !srv) return static_cast<ImTextureID>(0);
+  // ImGui v1.91.9b + imgui_impl_dx11 store ID3D11ShaderResourceView* in ImTextureID (ImU64).
+  return (ImTextureID)(intptr_t)srv;
+}
+
+void DestroyTexture(ImTextureID tex) {
+  if (tex == 0) return;
+  auto* srv = reinterpret_cast<ID3D11ShaderResourceView*>(static_cast<uintptr_t>(tex));
+  srv->Release();
+}
 
 void ToggleMaximize(HWND hwnd) {
   if (!hwnd) return;
@@ -318,12 +513,18 @@ int RunMainWindow(HINSTANCE instance, App& app) {
     }
   }
 
+  // Use the embedded app icon (resource id 101) when the resource is linked; fall back
+  // to the stock application icon on builds without it.
+  HICON appIcon = LoadIconW(instance, MAKEINTRESOURCEW(101));
+  if (!appIcon) appIcon = LoadIconW(nullptr, IDI_APPLICATION);
+
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
   wc.style = CS_CLASSDC;
   wc.lpfnWndProc = VexoraWndProc;
   wc.hInstance = instance;
-  wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+  wc.hIcon = appIcon;
+  wc.hIconSm = appIcon;
   wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   wc.hbrBackground = nullptr;
   wc.lpszClassName = L"VexoraMainWindow";
@@ -365,7 +566,7 @@ int RunMainWindow(HINSTANCE instance, App& app) {
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
-  io.IniFilename = nullptr;
+  io.IniFilename = nullptr;  // skip imgui.ini disk IO; layout is code-driven
   io.LogFilename = nullptr;
   io.ConfigWindowsMoveFromTitleBarOnly = true;
   ImGui_ImplWin32_Init(hwnd);
@@ -377,7 +578,7 @@ int RunMainWindow(HINSTANCE instance, App& app) {
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
-    CleanupDeviceD3D();
+    ReleaseDeviceResources();
     DestroyWindow(hwnd);
     UnregisterClassW(L"VexoraMainWindow", instance);
     g_app = nullptr;
@@ -390,6 +591,8 @@ int RunMainWindow(HINSTANCE instance, App& app) {
 
   using Clock = std::chrono::steady_clock;
   auto prev = Clock::now();
+  uint64_t framesPresented = 0;
+  int rebuildAttempts = 0;
 
   while (g_running) {
     MSG msg;
@@ -403,10 +606,43 @@ int RunMainWindow(HINSTANCE instance, App& app) {
     }
     if (!g_running) break;
 
-    if (IsIconic(hwnd)) {
-      SleepMs(16);
+    // Minimized or hidden: idle at ~10 wakeups/s instead of rendering frames nobody sees.
+    if (IsIconic(hwnd) || !IsWindowVisible(hwnd)) {
+      SleepMs(100);
       prev = Clock::now();
       continue;
+    }
+
+    if (g_pendingResize) {
+      g_pendingResize = false;
+      if (g_pendingWidth > 0 && g_pendingHeight > 0) {
+        ResizeSwapChain(g_pendingWidth, g_pendingHeight);
+      }
+    }
+
+    if (g_deviceLost) {
+      g_deviceLost = false;
+      if (rebuildAttempts >= 3) {
+        app.Log("renderer: device lost repeatedly - exiting");
+        g_running = false;
+        break;
+      }
+      ++rebuildAttempts;
+      app.Log("renderer: device lost - rebuilding device and swapchain");
+      if (!RebuildRenderer(hwnd)) {
+        app.Log("renderer: device rebuild failed - exiting");
+        g_running = false;
+        break;
+      }
+      app.Log("renderer: device rebuilt");
+      prev = Clock::now();
+      continue;
+    }
+
+    // Frame-latency waitable: blocks until the swapchain can accept the next frame
+    // (bounded so a stalled display never freezes the message loop).
+    if (g_frameWaitable) {
+      WaitForSingleObjectEx(g_frameWaitable, 250, TRUE);
     }
 
     const auto frameStart = Clock::now();
@@ -427,7 +663,24 @@ int RunMainWindow(HINSTANCE instance, App& app) {
     g_context->ClearRenderTargetView(g_rtv, clearColor);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-    g_swap->Present(app.config.vsync ? 1 : 0, 0);
+    // Flip model paces via the waitable object; Present sync interval still follows vsync.
+    const HRESULT presentHr = g_swap->Present(app.config.vsync ? 1 : 0, 0);
+    if (presentHr == DXGI_ERROR_DEVICE_REMOVED || presentHr == DXGI_ERROR_DEVICE_RESET) {
+      g_deviceLost = true;
+      prev = Clock::now();
+      continue;
+    }
+    if (FAILED(presentHr)) {
+      app.Log(FormatString("renderer: Present failed 0x%08lX", static_cast<unsigned long>(presentHr)));
+    }
+
+    ++framesPresented;
+    // One-shot working-set trim after the first frames: drops pages no longer needed
+    // (private commit is unchanged; startup transient pages leave the working set).
+    if (!g_trimmedWorkingSet && framesPresented >= 2) {
+      g_trimmedWorkingSet = true;
+      SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+    }
 
     const int cap = app.config.fpsCap;
     if (cap > 0) {
@@ -444,7 +697,7 @@ int RunMainWindow(HINSTANCE instance, App& app) {
   ImGui_ImplDX11_Shutdown();
   ImGui_ImplWin32_Shutdown();
   ImGui::DestroyContext();
-  CleanupDeviceD3D();
+  ReleaseDeviceResources();
   if (IsWindow(hwnd)) DestroyWindow(hwnd);
   g_hwnd = nullptr;
   g_app = nullptr;

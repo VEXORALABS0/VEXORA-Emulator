@@ -23,9 +23,18 @@ class EmulatorHost {
             AdbBridge* adb, LogFn log);
 
   // Spawns emulator.exe for cfg.avdName with the AVD tuned by cfg.
+  // Uses the quick-boot snapshot when cfg.quickBoot is on and a compatible
+  // snapshot exists; otherwise cold boots and saves one after boot completes.
   bool Start(const AppConfig& cfg, std::string& err);
   // Kills the engine (adb emu kill + terminate fallback) and resets state.
+  // When cfg.quickBoot is on and Android finished booting, the quick-boot
+  // snapshot is persisted first (bounded timeout) so user data survives.
   void Stop();
+
+  // Saves the running emulator's quick-boot snapshot synchronously (bounded timeout).
+  bool SaveQuickbootSnapshot();
+  // True when the quick-boot snapshot exists for the AVD and matches the config signature.
+  bool HasQuickbootSnapshot() const;
 
   // Call every frame: discovers the Qt window, reparents it into the host window,
   // keeps it fitted to canvasPx, and advances boot detection.
@@ -46,6 +55,8 @@ class EmulatorHost {
   DWORD ProcessId() const { return emuPid_; }
 
  private:
+  bool LaunchProcess(bool useSnapshot, std::string& err);
+
   struct Impl;
   std::unique_ptr<Impl> impl_;
   State state_ = State::Stopped;

@@ -1,0 +1,539 @@
+[
+    {
+        "timestamp":  "2026-12-31 08:51:19",
+        "mode":  "cold",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  14587,
+                             "boot_completed":  37929,
+                             "launcher_focused":  45275
+                         },
+        "guestBootProgress":  [
+                                  {
+                                      "event":  "start",
+                                      "guestTime":  "12-31 08:51:31.196",
+                                      "value":  "8196",
+                                      "raw":  "12-31 08:51:31.196  1552  1552 I boot_progress_start: 8196"
+                                  },
+                                  {
+                                      "event":  "preload_start",
+                                      "guestTime":  "12-31 08:51:34.903",
+                                      "value":  "11903",
+                                      "raw":  "12-31 08:51:34.903  1552  1552 I boot_progress_preload_start: 11903"
+                                  },
+                                  {
+                                      "event":  "preload_end",
+                                      "guestTime":  "12-31 08:51:38.064",
+                                      "value":  "15064",
+                                      "raw":  "12-31 08:51:38.064  1552  1552 I boot_progress_preload_end: 15064"
+                                  },
+                                  {
+                                      "event":  "system_run",
+                                      "guestTime":  "12-31 08:51:38.574",
+                                      "value":  "15574",
+                                      "raw":  "12-31 08:51:38.574  1781  1781 I boot_progress_system_run: 15574"
+                                  },
+                                  {
+                                      "event":  "pms_start",
+                                      "guestTime":  "12-31 08:51:39.837",
+                                      "value":  "16837",
+                                      "raw":  "12-31 08:51:39.837  1781  1781 I boot_progress_pms_start: 16837"
+                                  },
+                                  {
+                                      "event":  "pms_system_scan_start",
+                                      "guestTime":  "12-31 08:51:40.127",
+                                      "value":  "17127",
+                                      "raw":  "12-31 08:51:40.127  1781  1781 I boot_progress_pms_system_scan_start: 17127"
+                                  },
+                                  {
+                                      "event":  "pms_data_scan_start",
+                                      "guestTime":  "12-31 08:51:40.557",
+                                      "value":  "17557",
+                                      "raw":  "12-31 08:51:40.557  1781  1781 I boot_progress_pms_data_scan_start: 17557"
+                                  },
+                                  {
+                                      "event":  "pms_scan_end",
+                                      "guestTime":  "12-31 08:51:40.566",
+                                      "value":  "17566",
+                                      "raw":  "12-31 08:51:40.566  1781  1781 I boot_progress_pms_scan_end: 17566"
+                                  },
+                                  {
+                                      "event":  "pms_ready",
+                                      "guestTime":  "12-31 08:51:40.932",
+                                      "value":  "17932",
+                                      "raw":  "12-31 08:51:40.932  1781  1781 I boot_progress_pms_ready: 17932"
+                                  },
+                                  {
+                                      "event":  "ams_ready",
+                                      "guestTime":  "12-31 08:51:43.459",
+                                      "value":  "20459",
+                                      "raw":  "12-31 08:51:43.459  1781  1781 I boot_progress_ams_ready: 20459"
+                                  },
+                                  {
+                                      "event":  "enable_screen",
+                                      "guestTime":  "12-31 08:51:46.895",
+                                      "value":  "23895",
+                                      "raw":  "12-31 08:51:46.895  1781  1802 I boot_progress_enable_screen: 23895"
+                                  }
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{5c2c909 u0 com.android.launcher3/com.android.launcher3.Launcher}",
+        "focusPackage":  "com.android.launcher3",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -no-snapshot-load -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_cold_20261231_085119_13348.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_cold_20261231_085119_13348.err.log",
+        "run":  1
+    },
+    {
+        "timestamp":  "2026-12-31 09:06:08",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  5641,
+                             "boot_completed":  5846,
+                             "launcher_focused":  7147
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{1405b26 u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_090608_16692.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_090608_16692.err.log",
+        "run":  1
+    },
+    {
+        "timestamp":  "2026-12-31 09:06:28",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  4182,
+                             "boot_completed":  4426,
+                             "launcher_focused":  5904
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{1405b26 u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_090628_16692.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_090628_16692.err.log",
+        "run":  2
+    },
+    {
+        "timestamp":  "2026-12-31 09:06:46",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  3445,
+                             "boot_completed":  3618,
+                             "launcher_focused":  4655
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{1405b26 u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_090646_16692.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_090646_16692.err.log",
+        "run":  3
+    },
+    {
+        "timestamp":  "2026-12-31 09:12:15",
+        "mode":  "cold",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  9078,
+                             "boot_completed":  24964,
+                             "launcher_focused":  28702
+                         },
+        "guestBootProgress":  [
+                                  {
+                                      "event":  "start",
+                                      "guestTime":  "12-31 09:12:22.229",
+                                      "value":  "6229",
+                                      "raw":  "12-31 09:12:22.229  1554  1554 I boot_progress_start: 6229"
+                                  },
+                                  {
+                                      "event":  "preload_start",
+                                      "guestTime":  "12-31 09:12:24.461",
+                                      "value":  "8461",
+                                      "raw":  "12-31 09:12:24.461  1554  1554 I boot_progress_preload_start: 8461"
+                                  },
+                                  {
+                                      "event":  "preload_end",
+                                      "guestTime":  "12-31 09:12:26.138",
+                                      "value":  "10138",
+                                      "raw":  "12-31 09:12:26.138  1554  1554 I boot_progress_preload_end: 10138"
+                                  },
+                                  {
+                                      "event":  "system_run",
+                                      "guestTime":  "12-31 09:12:26.453",
+                                      "value":  "10452",
+                                      "raw":  "12-31 09:12:26.453  1784  1784 I boot_progress_system_run: 10452"
+                                  },
+                                  {
+                                      "event":  "pms_start",
+                                      "guestTime":  "12-31 09:12:27.213",
+                                      "value":  "11213",
+                                      "raw":  "12-31 09:12:27.213  1784  1784 I boot_progress_pms_start: 11213"
+                                  },
+                                  {
+                                      "event":  "pms_system_scan_start",
+                                      "guestTime":  "12-31 09:12:27.433",
+                                      "value":  "11433",
+                                      "raw":  "12-31 09:12:27.433  1784  1784 I boot_progress_pms_system_scan_start: 11433"
+                                  },
+                                  {
+                                      "event":  "pms_data_scan_start",
+                                      "guestTime":  "12-31 09:12:27.770",
+                                      "value":  "11770",
+                                      "raw":  "12-31 09:12:27.770  1784  1784 I boot_progress_pms_data_scan_start: 11770"
+                                  },
+                                  {
+                                      "event":  "pms_scan_end",
+                                      "guestTime":  "12-31 09:12:27.789",
+                                      "value":  "11789",
+                                      "raw":  "12-31 09:12:27.789  1784  1784 I boot_progress_pms_scan_end: 11789"
+                                  },
+                                  {
+                                      "event":  "pms_ready",
+                                      "guestTime":  "12-31 09:12:28.022",
+                                      "value":  "12022",
+                                      "raw":  "12-31 09:12:28.022  1784  1784 I boot_progress_pms_ready: 12022"
+                                  },
+                                  {
+                                      "event":  "ams_ready",
+                                      "guestTime":  "12-31 09:12:29.811",
+                                      "value":  "13811",
+                                      "raw":  "12-31 09:12:29.811  1784  1784 I boot_progress_ams_ready: 13811"
+                                  },
+                                  {
+                                      "event":  "enable_screen",
+                                      "guestTime":  "12-31 09:12:31.826",
+                                      "value":  "15826",
+                                      "raw":  "12-31 09:12:31.826  1784  1804 I boot_progress_enable_screen: 15826"
+                                  }
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{99a5204 u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -no-snapshot-load -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_cold_20261231_091215_17832.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_cold_20261231_091215_17832.err.log",
+        "run":  1
+    },
+    {
+        "timestamp":  "2026-12-31 09:12:55",
+        "mode":  "cold",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  12161,
+                             "boot_completed":  27375,
+                             "launcher_focused":  30644
+                         },
+        "guestBootProgress":  [
+                                  {
+                                      "event":  "start",
+                                      "guestTime":  "12-31 09:13:03.116",
+                                      "value":  "6116",
+                                      "raw":  "12-31 09:13:03.116  1552  1552 I boot_progress_start: 6116"
+                                  },
+                                  {
+                                      "event":  "preload_start",
+                                      "guestTime":  "12-31 09:13:05.536",
+                                      "value":  "8536",
+                                      "raw":  "12-31 09:13:05.536  1552  1552 I boot_progress_preload_start: 8536"
+                                  },
+                                  {
+                                      "event":  "preload_end",
+                                      "guestTime":  "12-31 09:13:07.839",
+                                      "value":  "10839",
+                                      "raw":  "12-31 09:13:07.839  1552  1552 I boot_progress_preload_end: 10839"
+                                  },
+                                  {
+                                      "event":  "system_run",
+                                      "guestTime":  "12-31 09:13:08.454",
+                                      "value":  "11454",
+                                      "raw":  "12-31 09:13:08.454  1709  1709 I boot_progress_system_run: 11454"
+                                  },
+                                  {
+                                      "event":  "pms_start",
+                                      "guestTime":  "12-31 09:13:09.474",
+                                      "value":  "12473",
+                                      "raw":  "12-31 09:13:09.474  1709  1709 I boot_progress_pms_start: 12473"
+                                  },
+                                  {
+                                      "event":  "pms_system_scan_start",
+                                      "guestTime":  "12-31 09:13:09.680",
+                                      "value":  "12680",
+                                      "raw":  "12-31 09:13:09.680  1709  1709 I boot_progress_pms_system_scan_start: 12680"
+                                  },
+                                  {
+                                      "event":  "pms_data_scan_start",
+                                      "guestTime":  "12-31 09:13:09.949",
+                                      "value":  "12949",
+                                      "raw":  "12-31 09:13:09.949  1709  1709 I boot_progress_pms_data_scan_start: 12949"
+                                  },
+                                  {
+                                      "event":  "pms_scan_end",
+                                      "guestTime":  "12-31 09:13:09.957",
+                                      "value":  "12957",
+                                      "raw":  "12-31 09:13:09.957  1709  1709 I boot_progress_pms_scan_end: 12957"
+                                  },
+                                  {
+                                      "event":  "pms_ready",
+                                      "guestTime":  "12-31 09:13:10.158",
+                                      "value":  "13158",
+                                      "raw":  "12-31 09:13:10.158  1709  1709 I boot_progress_pms_ready: 13158"
+                                  },
+                                  {
+                                      "event":  "ams_ready",
+                                      "guestTime":  "12-31 09:13:11.863",
+                                      "value":  "14863",
+                                      "raw":  "12-31 09:13:11.863  1709  1709 I boot_progress_ams_ready: 14863"
+                                  },
+                                  {
+                                      "event":  "enable_screen",
+                                      "guestTime":  "12-31 09:13:13.951",
+                                      "value":  "16951",
+                                      "raw":  "12-31 09:13:13.951  1709  1787 I boot_progress_enable_screen: 16951"
+                                  }
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{11374f3 u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -no-snapshot-load -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_cold_20261231_091255_17832.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_cold_20261231_091255_17832.err.log",
+        "run":  2
+    },
+    {
+        "timestamp":  "2026-12-31 09:17:04",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  3425,
+                             "boot_completed":  3644,
+                             "launcher_focused":  4992
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{b608ccd u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed (kept running)",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_091704_18928.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_091704_18928.err.log",
+        "run":  1
+    },
+    {
+        "timestamp":  "2026-12-31 09:17:14",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  2890,
+                             "boot_completed":  3023,
+                             "launcher_focused":  3873
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{b608ccd u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed (kept running)",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_091714_18928.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_091714_18928.err.log",
+        "run":  2
+    },
+    {
+        "timestamp":  "2026-12-31 09:19:05",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  false,
+        "serial":  "",
+        "hostStagesMs":  {
+                             "adb-online":  2733
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "",
+        "focusPackage":  "",
+        "emulatorExitCode":  null,
+        "notes":  "adb device never came online",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "run":  1
+    },
+    {
+        "timestamp":  "2026-12-31 09:19:14",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  false,
+        "serial":  "",
+        "hostStagesMs":  {
+                             "adb-online":  3319
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "",
+        "focusPackage":  "",
+        "emulatorExitCode":  null,
+        "notes":  "adb device never came online",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "run":  2
+    },
+    {
+        "timestamp":  "2026-12-31 09:21:44",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  3795,
+                             "boot_completed":  4041,
+                             "launcher_focused":  5012
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{ec6aae u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_092144_16524.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_092144_16524.err.log",
+        "run":  1
+    },
+    {
+        "timestamp":  "2026-12-31 09:22:00",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  32686,
+                             "boot_completed":  32793,
+                             "launcher_focused":  33650
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{ec6aae u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_092200_16524.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_092200_16524.err.log",
+        "run":  2
+    },
+    {
+        "timestamp":  "2026-12-31 09:23:15",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  32571,
+                             "boot_completed":  32634,
+                             "launcher_focused":  33367
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{ec6aae u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_092315_18444.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_092315_18444.err.log",
+        "run":  1
+    },
+    {
+        "timestamp":  "2026-12-31 09:23:59",
+        "mode":  "warm",
+        "runner":  "emulator.exe",
+        "snapshot":  "quickboot",
+        "avd":  "Vexora_VM",
+        "success":  true,
+        "serial":  "emulator-5554",
+        "hostStagesMs":  {
+                             "adb-online":  2111,
+                             "boot_completed":  2178,
+                             "launcher_focused":  3051
+                         },
+        "guestBootProgress":  [
+
+                              ],
+        "focusAtLauncher":  "mCurrentFocus=Window{ec6aae u0 com.vexora.home/com.vexora.home.MainActivity}",
+        "focusPackage":  "com.vexora.home",
+        "emulatorExitCode":  null,
+        "notes":  "boot_completed and launcher focus observed",
+        "commandLine":  "emulator.exe -avd Vexora_VM -gpu angle_indirect -no-boot-anim -snapshot quickboot -no-snapshot-save -memory 1536 -cores 2 -no-metrics -netdelay none -netspeed full -no-window",
+        "outLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_092359_18444.out.log",
+        "errLog":  "C:\\Users\\THISPC~1\\AppData\\Local\\Temp\\vexora_measure_warm_20261231_092359_18444.err.log",
+        "run":  2
+    }
+]

@@ -58,9 +58,48 @@ public static class VxInputNative {
         public uint dwFlags;
     }
 
+    [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+    [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion U; }
+
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    // Synthetic F1 keypress via SendInput (the raw-input path the keymapper listens on).
+    public static uint SendF1() {
+        INPUT[] inputs = new INPUT[2];
+        inputs[0].type = 1;  // INPUT_KEYBOARD
+        inputs[0].U.ki.wVk = 0x70;  // VK_F1
+        inputs[0].U.ki.wScan = 0x3B;
+        inputs[0].U.ki.dwFlags = 0;
+        inputs[1].type = 1;
+        inputs[1].U.ki.wVk = 0x70;
+        inputs[1].U.ki.wScan = 0x3B;
+        inputs[1].U.ki.dwFlags = 2;  // KEYEVENTF_KEYUP
+        return SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    // Find the embedded Qt emulator child under mainHwnd: returns { hwnd, visible(0/1) }.
+    public static long[] FindQtChild(long mainHwnd) {
+        long hit = 0; int vis = 0;
+        EnumChildWindows(new IntPtr(mainHwnd), delegate(IntPtr h, IntPtr l) {
+            StringBuilder cls = new StringBuilder(256);
+            GetClassNameW(h, cls, cls.Capacity);
+            StringBuilder txt = new StringBuilder(512);
+            GetWindowTextW(h, txt, txt.Capacity);
+            string c = cls.ToString(); string t = txt.ToString();
+            if (c.IndexOf("Qt", StringComparison.OrdinalIgnoreCase) >= 0 && t.IndexOf("Android Emulator", StringComparison.OrdinalIgnoreCase) >= 0) {
+                hit = h.ToInt64(); vis = IsWindowVisible(h) ? 1 : 0;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return new long[] { hit, vis };
+    }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -215,6 +254,30 @@ function Count-LogLine {
     return $count
 }
 
+# Send F1 through SendInput (raw input sink path, same as a physical key), then
+# wait for the embedded Qt child's visibility to flip to $ExpectVisible and the
+# matching overlay log line to appear.
+function Test-F1OverlayToggle {
+    param([long]$MainHwnd, [string]$LogPath, [bool]$ExpectVisible, [string]$LogPattern, [int]$TimeoutMs = 3000)
+    $qt = [VxInputNative]::FindQtChild($MainHwnd)
+    if ($qt[0] -eq 0) { return [pscustomobject]@{ Ok = $false; Detail = 'Qt child not found under main window' } }
+    $sent = [VxInputNative]::SendF1()
+    $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+    $lastVis = -1
+    $logHit = $false
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 120
+        $now = [VxInputNative]::FindQtChild($MainHwnd)
+        if ($now[0] -eq 0) { return [pscustomobject]@{ Ok = $false; Detail = 'Qt child disappeared' } }
+        $lastVis = [int]$now[1]
+        $logHit = ((Count-LogLine (Read-LogTail $LogPath) $LogPattern) -gt 0)
+        if (($lastVis -eq $(if ($ExpectVisible) { 1 } else { 0 })) -and $logHit) {
+            return [pscustomobject]@{ Ok = $true; Detail = ("SendInput returned " + $sent + ", qtVisible=" + $lastVis + ", logHit=" + $logHit) }
+        }
+    }
+    return [pscustomobject]@{ Ok = $false; Detail = ("SendInput returned " + $sent + ", qtVisible=" + $lastVis + ", logHit=" + $logHit + " (expected visible=" + $ExpectVisible + " + log /" + $LogPattern + "/)") }
+}
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -227,6 +290,8 @@ $escNoopOk = $false
 $fsOk = $false
 $restoreOk = $false
 $dragOk = $false
+$f1OpenOk = $false
+$f1CloseOk = $false
 
 try {
     Write-Host "============================================================"
@@ -394,6 +459,18 @@ try {
         }
     }
 
+    # --- check F1: SendInput F1 opens / closes the keymap overlay ----------
+    if ([VxInputNative]::WindowAlive($hwnd)) {
+        $f1Open = Test-F1OverlayToggle -MainHwnd $hwnd -LogPath $logPath -ExpectVisible $false -LogPattern 'keymap overlay opened'
+        $f1OpenOk = $f1Open.Ok
+        Write-Check $(if ($f1OpenOk) { 'PASS' } else { 'FAIL' }) ("SendInput F1 opens keymap overlay (Qt child hidden + log): " + $f1OpenOk + " (" + $f1Open.Detail + ")")
+        if ($f1OpenOk) {
+            $f1Close = Test-F1OverlayToggle -MainHwnd $hwnd -LogPath $logPath -ExpectVisible $true -LogPattern 'keymap overlay closed'
+            $f1CloseOk = $f1Close.Ok
+            Write-Check $(if ($f1CloseOk) { 'PASS' } else { 'FAIL' }) ("SendInput F1 closes keymap overlay (Qt child visible + log): " + $f1CloseOk + " (" + $f1Close.Detail + ")")
+        }
+    }
+
     # --- check F: report keymapper-related log lines -----------------------
     Write-Host "------------------------------------------------------------"
     Write-Host " Keymapper / fullscreen log lines (tail of vexora.log)"
@@ -421,7 +498,9 @@ try {
     Write-Check $(if ($fsOk) { 'PASS' } else { 'FAIL' }) "check C: F11 switches to borderless fullscreen over monitor rect"
     Write-Check $(if ($restoreOk) { 'PASS' } else { 'FAIL' }) "check D: Escape restores windowed rect/style"
     Write-Check $(if ($dragOk) { 'PASS' } else { 'FAIL' }) "check E: DragAcceptFiles (WS_EX_ACCEPTFILES) set"
-    if ($winOk -and $escNoopOk -and $fsOk -and $restoreOk -and $dragOk) {
+    Write-Check $(if ($f1OpenOk) { 'PASS' } else { 'FAIL' }) "check F: SendInput F1 opens keymap overlay (raw input)"
+    Write-Check $(if ($f1CloseOk) { 'PASS' } else { 'FAIL' }) "check G: SendInput F1 closes keymap overlay"
+    if ($winOk -and $escNoopOk -and $fsOk -and $restoreOk -and $dragOk -and $f1OpenOk -and $f1CloseOk) {
         $exitCode = 0
         Write-Host "RESULT: PASS"
     } else {
