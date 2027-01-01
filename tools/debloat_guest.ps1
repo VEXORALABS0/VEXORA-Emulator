@@ -34,7 +34,6 @@ $Protected = @(
     'com.android.systemui',
     'com.android.settings',
     'com.android.settings.intelligence',
-    'com.android.launcher3',
     'com.android.inputmethod.latin',
     'com.android.webview',
     'com.android.packageinstaller',
@@ -71,6 +70,9 @@ $Protected = @(
 # Non-essential AOSP apps/services disabled on user 0 (safe to disable; nothing depends on them
 # for a working home screen, APK install, input, WebView or media provider).
 $DebloatPackages = @(
+    # OEM launcher: VEXORA Home replaces it, and leaving it enabled shows the AOSP
+    # quickstep splash/recents instead of the launcher while VEXORA Home sits idle.
+    'com.android.launcher3',
     'com.android.bips',
     'com.android.printspooler',
     'com.android.printservice.recommendation',

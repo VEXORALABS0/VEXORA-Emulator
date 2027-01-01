@@ -436,7 +436,13 @@ void EnsureLauncherJob(AdbBridge* adb, const std::string& apkPath) {
     return;
   }
   EmitLog("default home set to " + component + (lastSetOut.empty() ? "" : " [" + lastSetOut + "]"));
-  // Bring the launcher to the foreground so the first frame after boot is VEXORA Home.
+  // The OEM launcher (launcher3/quickstep) is what used to come up with a splash and
+  // sit in front of VEXORA Home even after this was set as default. Disable it so
+  // VEXORA Home is the only home, then bring it to the foreground.
+  std::string launcherOut;
+  adb->Run({"shell", "pm", "disable-user", "--user", "0", "com.android.launcher3"},
+           &launcherOut, kQuickAdbTimeoutMs);
+  adb->Run({"shell", "am", "force-stop", "com.android.launcher3"}, nullptr, kQuickAdbTimeoutMs);
   adb->Run({"shell", "input", "keyevent", "KEYCODE_HOME"}, nullptr, kQuickAdbTimeoutMs);
 }
 

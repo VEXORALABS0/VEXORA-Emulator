@@ -81,14 +81,24 @@ std::wstring AdbBridge::BuildCmdLine(const std::vector<std::string>& args) const
 
 int AdbBridge::Run(const std::vector<std::string>& args, std::string* out, DWORD timeoutMs) {
   const ProcResult r = RunProcess(BuildCmdLine(args), std::string(), timeoutMs);
-  if (out) *out = r.out;
+  std::string combined = r.out;
+  if (!r.err.empty()) {
+    if (!combined.empty() && combined.back() != '\n') combined.push_back('\n');
+    combined += r.err;
+  }
+  if (out) *out = combined;
   return r.launched ? r.exitCode : -1;
 }
 
 int AdbBridge::RunBinary(const std::vector<std::string>& args, std::string* outBytes,
                          DWORD timeoutMs) {
   const ProcResult r = RunProcess(BuildCmdLine(args), std::string(), timeoutMs);
-  if (outBytes) *outBytes = r.out;
+  std::string combined = r.out;
+  if (!r.err.empty()) {
+    if (!combined.empty() && combined.back() != '\n') combined.push_back('\n');
+    combined += r.err;
+  }
+  if (outBytes) *outBytes = combined;
   return r.launched ? r.exitCode : -1;
 }
 
