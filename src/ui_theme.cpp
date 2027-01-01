@@ -468,6 +468,33 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
       RF(0.16f, 0.16f, 0.76f, 0.76f, 0.10f);
       break;
     }
+    case Icon::Record: {
+      C(0.0f, 0.0f, 0.62f, t);
+      CF(0.0f, 0.0f, 0.34f);
+      break;
+    }
+    case Icon::Video: {
+      R(-0.92f, -0.52f, 0.34f, 0.52f, 0.14f, t);
+      ImVec2 lens[4] = {P(0.40f, -0.26f), P(0.90f, -0.52f), P(0.90f, 0.52f), P(0.40f, 0.26f)};
+      dl->AddPolyline(lens, 4, color, ImDrawFlags_Closed, t);
+      break;
+    }
+    case Icon::Sync: {
+      L(-0.78f, -0.34f, 0.56f, -0.34f);
+      ImVec2 ar1[3] = {P(0.34f, -0.62f), P(0.74f, -0.34f), P(0.34f, -0.06f)};
+      dl->AddPolyline(ar1, 3, color, 0, t);
+      L(0.78f, 0.34f, -0.56f, 0.34f);
+      ImVec2 ar2[3] = {P(-0.34f, 0.06f), P(-0.74f, 0.34f), P(-0.34f, 0.62f)};
+      dl->AddPolyline(ar2, 3, color, 0, t);
+      break;
+    }
+    case Icon::Location: {
+      C(0.0f, -0.26f, 0.42f, t);
+      CF(0.0f, -0.26f, 0.13f);
+      L(-0.31f, 0.04f, 0.0f, 0.86f);
+      L(0.31f, 0.04f, 0.0f, 0.86f);
+      break;
+    }
   }
 }
 

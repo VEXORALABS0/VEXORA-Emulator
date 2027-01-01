@@ -52,18 +52,53 @@ the large win comes from the snapshot path below.
 
 ### Warm boot — quick-boot snapshot `quickboot` (final snapshot: debloated + VEXORA Home)
 
-Three consecutive measured runs (`tools\measure_boot.ps1 -Mode warm -Snapshot quickboot -Runs 3`):
+All warm runs on the final snapshot (`tools\measure_boot.ps1 -Mode warm -Snapshot quickboot`)
+are listed here, including the slow outliers — no runs are dropped from the recorded set:
 
-| Stage | Run 1 (ms) | Run 2 (ms) | Run 3 (ms) |
-|---|---:|---:|---:|
-| adb-online | 5,641 | 4,182 | 3,445 |
-| boot_completed | 5,846 | 4,426 | 3,618 |
-| launcher_focused (`com.vexora.home`) | 7,147 | 5,904 | 4,655 |
+| Recorded | adb-online (ms) | boot_completed (ms) | launcher_focused (ms) | Notes |
+|---|---:|---:|---:|---|
+| 09:17:04 | 3,425 | 3,644 | 4,992 | fast |
+| 09:21:44 | 3,795 | 4,041 | 5,012 | fast |
+| 09:22:00 | 32,686 | 32,793 | 33,650 | adb registration delay (see below) |
+| 09:23:15 | 32,571 | 32,634 | 33,367 | adb registration delay (see below) |
+| 09:23:59 | 2,111 | 2,178 | 3,051 | fast |
 
-Median ≈ 5.9 s to VEXORA Home focused (average 5.9 s), focus line in all three:
-`mCurrentFocus=Window{... com.vexora.home/com.vexora.home.MainActivity}`. That is
-about 5x faster than the 45.3 s baseline cold boot to launcher, comfortably under
-the 30 s target.
+All successful runs report `mCurrentFocus=Window{... com.vexora.home/com.vexora.home.MainActivity}`.
+Distribution of the recorded runs: 3 runs at **3.1–5.0 s** to VEXORA Home focused (median 5.0 s),
+2 runs at **33.4–33.7 s**. That is about 9–15x faster than the 45.3 s baseline cold boot on typical
+runs, comfortably under the 30 s target; the slow outliers still beat baseline cold. A separate
+integration verification pass (`tools\verify_upgrade.ps1`, 09:33 build) measured launcher focus at
+3.1 s (`boot_completed` 2,307 ms; embedded host stages in `docs\baseline-metrics.md`); its raw
+stage values were not appended to the CSV, so they are quoted only as a cross-check.
+
+Two other warm records in `docs\boot_measurements.json` are not fresh launches and are
+flagged there:
+- `09:17:14` (2,890/3,023/3,873 ms, note "kept running; invalid") came from a buggy
+  `-KeepRunning -Runs 2` invocation: run 1's emulator was still alive, so run 2 measured
+  the already-running device and launched a second emulator on the same AVD (which later
+  corrupted the snapshot; rebuilt afterwards, and `measure_boot.ps1` now stops the
+  previous emulator before run 2).
+- `09:19:05` / `09:19:14` (`success=false`, `adb-online` 2,733/3,319 ms, "adb device never
+  came online") were launches against that corrupted snapshot before the rebuild; the
+  emulator exited instead of booting.
+
+**Slow-run cause (09:22:00 and 09:23:15).** The emulator logs show
+`Successfully loaded snapshot 'quickboot' using 2328 ms` and `1555 ms` — the same load
+time as fast runs (1.4–2.4 s). Once `adb devices` finally showed the device, the guest
+was already up: `sys.boot_completed=1` followed 107 ms / 63 ms later and the launcher
+focus 0.9 s / 0.7 s after that, the same post-registration deltas as fast runs. So the
+guest resumed on time; the ~30 s was lost in adb device registration/visibility, not in
+snapshot loading or Android boot. What was happening on the host: the measurement
+harness stops the previous emulator, runs `adb kill-server` and restarts the adb server
+before every run (a restart/registration race under load), and the 09:22:00 run
+overlapped another worker compiling/running `%TEMP%\opencode\gu_ec121747\test_guest.exe`
+(09:22:14–09:22:56). No second emulator process and no stale AVD lock were present
+after the runs, and the 09:23:15 slow run had no identified concurrent workspace/temp
+activity captured — its exact host contention was not recorded. Treat 33–34 s as an
+adb-registration worst case on a loaded host, not as boot time.
+
+An earlier snapshot (same layout, previous launcher build) measured 7.1 / 5.9 / 4.7 s
+across three runs (09:06:08–09:06:46).
 
 ### Snapshot details
 
@@ -71,11 +106,11 @@ the 30 s target.
 |---|---|
 | Snapshot name | `quickboot` |
 | Location | `%USERPROFILE%\.android\avd\Vexora_VM.avd\snapshots\quickboot` |
-| Files | `ram.bin` 935,792,647 B, `textures.bin` 4,036,038 B, `screenshot.png` 135,017 B, `snapshot.pb` 1,176 B, `hardware.ini` 4,447 B |
-| Total size | 939,969,325 B (~896.4 MiB) |
-| Save time | `adb -s emulator-5554 emu avd snapshot save quickboot` → exit 0, output `OK`; 2.0–5.75 s measured (11.1 s on a cold first save) |
+| Files | `ram.bin` 936,907,600 B, `textures.bin` 4,372,593 B, `screenshot.png` 135,017 B, `snapshot.pb` 1,239 B, `hardware.ini` 4,447 B |
+| Total size | 941,420,896 B (~897.8 MiB) |
+| Save time | `adb -s emulator-5554 emu avd snapshot save quickboot` → exit 0, output `OK`; 2.0–6.4 s measured on this build (11.1 s on the very first cold save) |
 | Config signature | `avd=Vexora_VM;ram=1536;cores=2;res=1280x720;gpu=angle_indirect` in `Vexora_VM.avd\quickboot.sig` |
-| Launcher marker | SHA-256 of the installed `assets\vexora-home.apk` in `Vexora_VM.avd\quickboot.apk` |
+| Launcher marker | SHA-256 of the installed `assets\vexora-home.apk` (`a7234a83d23ca43e65dcd21658038d398c72a317ae593a556e2cdc889778f5e8`) in `Vexora_VM.avd\quickboot.apk` |
 
 Working flags (verified empirically):
 - Warm load: `-snapshot quickboot -no-snapshot-save` (without `-no-snapshot-load`).
@@ -98,7 +133,8 @@ Working flags (verified empirically):
   pressed so the snapshot captures VEXORA Home focused.
 
 Persisted state was verified after warm boot from the final snapshot: 39 packages
-disabled, animation scales 0.5, verifier 0, `com.vexora.home` installed and focused.
+disabled, animation scales 0.5, verifier 0, `com.vexora.home` installed (versionName
+1.0.0) and focused.
 The store APK and debloat also survive a plain cold boot of the same AVD.
 
 Idle RAM (guest `dumpsys meminfo` / `/proc/meminfo`): baseline pre-debloat Used RAM
@@ -222,9 +258,25 @@ per run; records are appended to `docs\boot_measurements.json` and
 - Debloat is tuned for AOSP API 28 default image; it disables ~39 packages that
   telephony/BT-centric tests might want (they can be re-enabled with
   `pm enable --user 0 <pkg>` and the snapshot refreshed).
+- Never launch a second emulator on the same AVD while one is running (without
+  `-read-only`): two emulators loading the same snapshot concurrently can corrupt
+  `snapshots\quickboot` (observed once during measurement; the snapshot was rebuilt).
+  `measure_boot.ps1` now stops the previous emulator between runs when
+  `-KeepRunning` is combined with `-Runs` > 1; with `-KeepRunning` use `-Runs 1` for
+  state inspection.
+- Snapshot load time shown in the emulator log is 1.4-2.4 s, but `adb` device
+  registration can stall tens of seconds under host load / adb-server restart (two of
+  six measured warm runs had 32-33 s `adb-online`; full distribution and evidence are
+  in the warm-boot section above).
+- `tools\measure_boot.ps1` writes JSON/CSV atomically (temp file, parse/count/field
+  validation, then replace) and flattens records on load so rows can never be written
+  as `System.Object[]` cells. `docs\boot_measurements.json`/`.csv` hold all 14 records,
+  including the two failed and two host-busy runs above.
 - Verified live: `measure_boot.ps1` cold/warm, `debloat_guest.ps1`,
-  `create_quickboot.ps1`, `emulator_host.cpp` syntax check (`g++ -fsyntax-only`), and
-  `setup_engine.ps1 -SkipSdk -SkipImGui` (skip path + summary). The full
-  `setup_engine.ps1` path (avdmanager recreate + warmup + step 3c refresh) was not
-  executed end-to-end in this pass because another worker's emulator was live on the
-  same AVD.
+  `create_quickboot.ps1`, final warm boot + persisted-state check (39 disabled, anim
+  0.5, verifier 0, `com.vexora.home` focused), `emulator_host.cpp` syntax check
+  (`g++ -fsyntax-only`), and `setup_engine.ps1 -SkipSdk -SkipImGui` (skip path +
+  summary). The full `setup_engine.ps1` path (avdmanager recreate + warmup + step 3c
+  refresh) was not executed end-to-end in this pass because other workers' emulators
+  were live on the same AVD; step 3c's underlying `create_quickboot.ps1` and its
+  signature/APK-hash checks are implemented against the current AVD files.

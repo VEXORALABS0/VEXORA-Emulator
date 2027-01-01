@@ -527,6 +527,16 @@ try {
             $homeFocus = ($focusText -match 'mCurrentFocus=.*com\.vexora\.home') -or ($focusText -match 'mFocusedApp=.*com\.vexora\.home') -or ($focusText -match 'mCurrentFocus=.*Launcher')
             Write-Check $(if ($homeFocus) { 'PASS' } else { 'FAIL' }) ("foreground window is launcher home: " + $homeFocus)
             $results['launcher home in foreground'] = $homeFocus
+
+            # Guest framebuffer capture via adb (PrintWindow of the host does not capture the Qt child).
+            $guestShot = Join-Path $shotDirFull 'upgrade_guest_home.png'
+            $gs = Invoke-Adb -Adb $adb -Arguments ("-s " + $serial + " shell screencap -p /sdcard/vexora_home.png") -TimeoutMs 10000
+            $gp = Invoke-Adb -Adb $adb -Arguments ("-s " + $serial + " pull /sdcard/vexora_home.png `"" + $guestShot + "`"") -TimeoutMs 15000
+            $guestOk = (-not $gp.TimedOut) -and ($gp.ExitCode -eq 0) -and (Test-Path -LiteralPath $guestShot)
+            $guestBytes = 0
+            if ($guestOk) { $guestBytes = (Get-Item -LiteralPath $guestShot).Length }
+            Write-Check $(if ($guestOk) { 'PASS' } else { 'WARN' }) ("guest home screenshot via adb screencap: " + $guestOk + " bytes=" + $guestBytes)
+            $results['guest home screenshot via adb'] = $guestOk
         }
         if ($bootOk) {
             $sHome = Save-WindowPng -Hwnd $mainHwnd -Path (Join-Path $shotDirFull 'upgrade_02_home.png')
@@ -554,89 +564,185 @@ try {
         $results['boot stage timings logged'] = $false
     }
 
-    # --- C. top bar / right rail hit points (phase 2 pins) -----------------
+    # --- C. top bar / right rail interactions ------------------------------
+    # Pinned from src/sidebar.cpp BlueStacks-5 parity rail (topBarH=46, rail 52):
+    #   top bar fullscreen: fsX = W - 44*3 - 8 - 34 = W - 174, 34x30 -> center (W - 157, 23)
+    #   rail x center = W - 26; 15 buttons, adaptive size
+    #   btn = clamp(floor((H - 120) / 15), 26, 40), pitch = btn + 4,
+    #   first center y = 56 + floor(btn/2)  (1286x640: 73/38 -> settings 73,
+    #   keymap 111, rotate 605; 1366x768: 76/44 -> 76, 120, 692).
+    #   indices: 0 settings, 1 keymap, 4 fullscreen, 14 rotate.
     Write-Host "------------------------------------------------------------"
-    Write-Host " Top bar / rail interactions"
+    Write-Host " Top bar / right rail interactions"
     Write-Host "------------------------------------------------------------"
-    if ($TopBarFullscreenX -le 0 -and $RailSettingsFromRight -le 0) {
-        Write-Check 'INFO' "hit points not pinned yet - phase 2 pins from src\app.cpp / src\sidebar.cpp"
+    $fsClickX = $clientW - 157
+    $fsClickY = 23
+    $logLines = @(Read-LogTail -Path (Join-Path $exeDir 'logs\vexora.log'))
+    $fsOnBefore = @($logLines | Where-Object { $_ -match 'fullscreen on' }).Count
+    $ok = Send-ClientClick -Hwnd $mainHwnd -X $fsClickX -Y $fsClickY
+    Write-Check 'INFO' ("clicked top bar fullscreen at (" + $fsClickX + "," + $fsClickY + "): posted=" + $ok)
+    Start-Sleep -Milliseconds 700
+    $logLines = @(Read-LogTail -Path (Join-Path $exeDir 'logs\vexora.log'))
+    $fsOnAfter = @($logLines | Where-Object { $_ -match 'fullscreen on' }).Count
+    $fsClickedOk = ($fsOnAfter -gt $fsOnBefore)
+    Write-Check $(if ($fsClickedOk) { 'PASS' } else { 'FAIL' }) ("top bar fullscreen click logged 'fullscreen on' (count " + $fsOnBefore + " -> " + $fsOnAfter + "): " + $fsClickedOk)
+    $results['top bar fullscreen click'] = $fsClickedOk
+    $fullshot = Save-WindowPng -Hwnd $mainHwnd -Path (Join-Path $shotDirFull 'upgrade_03_fullscreen.png')
+    Write-Check $(if ($fullshot.Saved) { 'PASS' } else { 'WARN' }) ("screenshot fullscreen: saved=" + $fullshot.Saved + " distinct=" + $fullshot.Distinct)
+    Send-Key -Hwnd $mainHwnd -Vk 0x1B | Out-Null   # Esc leaves fullscreen
+    Start-Sleep -Milliseconds 700
+    $mainNow = [VxUpNative]::Get($mainHwnd)
+    $clientW = [int]$mainNow.ClientWidth
+    $clientH = [int]$mainNow.ClientHeight
+    $railBtn = [Math]::Floor(($clientH - 120.0) / 15.0)
+    if ($railBtn -gt 40.0) { $railBtn = 40.0 }
+    if ($railBtn -lt 26.0) { $railBtn = 26.0 }
+    $railPitch = [int]$railBtn + 4
+    $railFirst = [int](56.0 + [Math]::Floor($railBtn / 2.0))
+    $railX = $clientW - 26
+    $railSettingsY = $railFirst
+    $railKeymapY = $railFirst + $railPitch
+    $railRotateY = $railFirst + 14 * $railPitch
+
+    # rotate rail button -> "screen rotation -> N deg" in log
+    $rotBefore = @($logLines | Where-Object { $_ -match 'screen rotation' }).Count
+    Send-ClientClick -Hwnd $mainHwnd -X $railX -Y $railRotateY | Out-Null
+    $rotDeadline = (Get-Date).AddSeconds(10)
+    $rotAfter = $rotBefore
+    while ((Get-Date) -lt $rotDeadline) {
+        Start-Sleep -Milliseconds 300
+        $logLines = @(Read-LogTail -Path (Join-Path $exeDir 'logs\vexora.log'))
+        $rotAfter = @($logLines | Where-Object { $_ -match 'screen rotation' }).Count
+        if ($rotAfter -gt $rotBefore) { break }
     }
-    if ($TopBarFullscreenX -gt 0) {
-        $ok = Send-ClientClick -Hwnd $mainHwnd -X $TopBarFullscreenX -Y $TopBarFullscreenY
-        Write-Check 'INFO' ("clicked top bar fullscreen at (" + $TopBarFullscreenX + "," + $TopBarFullscreenY + "): posted=" + $ok)
-        Start-Sleep -Milliseconds 700
-        $fullshot = Save-WindowPng -Hwnd $mainHwnd -Path (Join-Path $shotDirFull 'upgrade_03_fullscreen.png')
-        Write-Check $(if ($fullshot.Saved) { 'PASS' } else { 'WARN' }) ("screenshot fullscreen: saved=" + $fullshot.Saved + " distinct=" + $fullshot.Distinct)
-        Send-Key -Hwnd $mainHwnd -Vk 0x1B | Out-Null   # Esc leaves fullscreen
-        Start-Sleep -Milliseconds 500
-    }
+    $rotOk = ($rotAfter -gt $rotBefore)
+    Write-Check $(if ($rotOk) { 'PASS' } else { 'FAIL' }) ("rail rotate click logged 'screen rotation' (count " + $rotBefore + " -> " + $rotAfter + "): " + $rotOk)
+    $results['rail rotate action'] = $rotOk
 
     # --- D. settings page open / quickBoot toggle / save --------------------
-    $settingsOpened = $false
-    if ($RailSettingsFromRight -gt 0 -and $RailSettingsY -gt 0) {
-        $gearX = $clientW - $RailSettingsFromRight
-        $gearY = $RailSettingsY
-        $c = Send-ClientClick -Hwnd $mainHwnd -X $gearX -Y $gearY
-        Write-Check 'INFO' ("clicked rail settings at (" + $gearX + "," + $gearY + "): posted=" + $c)
-        $openDeadline = (Get-Date).AddMilliseconds(2500)
-        while ((Get-Date) -lt $openDeadline) {
-            Start-Sleep -Milliseconds 120
-            $qtState = Get-QtState -MainHwnd $mainHwnd -QtHwnd $qtHwnd
-            if ($qtState -and (-not $qtState.Visible)) { $settingsOpened = $true; break }
+    # Settings page (full client overlay): contentW = min(720, max(420, W-160));
+    # contentX = (W-contentW)/2; contentTop = max(40, 0.09*H);
+    # quickBoot toggle center = (contentX + contentW - 18, contentTop + 415)
+    # Save changes center = (contentX + contentW - 66, H - 48); X = (W - 34, 30).
+    $contentW = [Math]::Min(720.0, [Math]::Max(420.0, $clientW - 160.0))
+    $contentX = ($clientW - $contentW) / 2.0
+    $contentTop = [Math]::Max(40.0, $clientH * 0.09)
+    $qbX = [int][Math]::Round($contentX + $contentW - 18)
+    $qbY = [int][Math]::Round($contentTop + 415)
+    $saveClickX = [int][Math]::Round($contentX + $contentW - 66)
+    $saveClickY = [int][Math]::Round($clientH - 48)
+    $gearX = $railX
+    $gearY = $railSettingsY
+    Write-Check 'INFO' ("pinned hit points: gear=(" + $gearX + "," + $gearY + ") quickBoot=(" + $qbX + "," + $qbY + ") save=(" + $saveClickX + "," + $saveClickY + ") close=(" + ($clientW - 34) + ",30) client=" + $clientW + "x" + $clientH)
+    $cfgPath = Join-Path $exeDir 'config.json'
+    $readQuickBoot = {
+        if (Test-Path -LiteralPath $cfgPath) {
+            try { return (Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json).quickBoot } catch { return $null }
         }
-        Write-Check $(if ($settingsOpened) { 'PASS' } else { 'FAIL' }) ("settings open (Qt child hidden): " + $settingsOpened)
+        return $null
     }
-    if ($settingsOpened) {
-        Start-Sleep -Milliseconds 600
-        $shotSettings = Save-WindowPng -Hwnd $mainHwnd -Path (Join-Path $shotDirFull 'upgrade_04_settings.png')
-        Write-Check $(if ($shotSettings.Saved) { 'PASS' } else { 'WARN' }) ("screenshot settings: saved=" + $shotSettings.Saved + " distinct=" + $shotSettings.Distinct)
-        if ($SettingsQuickBootX -gt 0 -and $SettingsSaveX -gt 0) {
-            $cfgPath = Join-Path $exeDir 'config.json'
-            $qbBefore = $null
-            if (Test-Path -LiteralPath $cfgPath) {
-                try { $qbBefore = (Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json).quickBoot } catch {}
-            }
-            Send-ClientClick -Hwnd $mainHwnd -X $SettingsQuickBootX -Y $SettingsQuickBootY | Out-Null
-            Start-Sleep -Milliseconds 250
-            Send-ClientClick -Hwnd $mainHwnd -X $SettingsSaveX -Y $SettingsSaveY | Out-Null
-            Start-Sleep -Milliseconds 800
-            $qbAfter = $null
-            try { $qbAfter = (Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json).quickBoot } catch {}
-            $alive = -not $launchedProc.HasExited
-            $changed = ($null -ne $qbBefore -and $null -ne $qbAfter -and ($qbBefore -ne $qbAfter))
-            Write-Check $(if ($changed -and $alive) { 'PASS' } else { 'FAIL' }) ("quickBoot toggle saved without restart: before=" + $qbBefore + " after=" + $qbAfter + " alive=" + $alive)
-            $results['settings quickBoot toggle saved'] = ($changed -and $alive)
-            # restore original value through config.json + toggle back
-            if ($changed) {
-                Send-ClientClick -Hwnd $mainHwnd -X $SettingsQuickBootX -Y $SettingsQuickBootY | Out-Null
-                Start-Sleep -Milliseconds 200
-                Send-ClientClick -Hwnd $mainHwnd -X $SettingsSaveX -Y $SettingsSaveY | Out-Null
-                Start-Sleep -Milliseconds 500
-            }
-        }
-        # close settings via pinned X (or Esc)
-        $closeX = $clientW - $SettingsCloseFromRight
-        Send-ClientClick -Hwnd $mainHwnd -X $closeX -Y $SettingsCloseY | Out-Null
-        $closeDeadline = (Get-Date).AddMilliseconds(2500)
-        $closed = $false
-        while ((Get-Date) -lt $closeDeadline) {
+    $waitSettingsOpen = {
+        $dl = (Get-Date).AddMilliseconds(2500)
+        while ((Get-Date) -lt $dl) {
             Start-Sleep -Milliseconds 120
-            $qtState = Get-QtState -MainHwnd $mainHwnd -QtHwnd $qtHwnd
-            if ($qtState -and $qtState.Visible) { $closed = $true; break }
+            $q = Get-QtState -MainHwnd $mainHwnd -QtHwnd $qtHwnd
+            if ($q -and (-not $q.Visible)) { return $true }
         }
-        if (-not $closed) { Send-Key -Hwnd $mainHwnd -Vk 0x1B | Out-Null; Start-Sleep -Milliseconds 600; $qtState = Get-QtState -MainHwnd $mainHwnd -QtHwnd $qtHwnd; $closed = ($qtState -and $qtState.Visible) }
-        Write-Check $(if ($closed) { 'PASS' } else { 'FAIL' }) ("settings closed (Qt child visible again): " + $closed)
-        $results['settings closed'] = $closed
+        return $false
+    }
+    $waitSettingsClosed = {
+        $dl = (Get-Date).AddMilliseconds(2500)
+        while ((Get-Date) -lt $dl) {
+            Start-Sleep -Milliseconds 120
+            $q = Get-QtState -MainHwnd $mainHwnd -QtHwnd $qtHwnd
+            if ($q -and $q.Visible) { return $true }
+        }
+        return $false
+    }
+    $settingsOpened = $false
+    Send-ClientClick -Hwnd $mainHwnd -X $gearX -Y $gearY | Out-Null
+    $settingsOpened = & $waitSettingsOpen
+    Write-Check $(if ($settingsOpened) { 'PASS' } else { 'FAIL' }) ("rail settings click opened settings page (Qt child hidden): " + $settingsOpened)
+    $results['rail settings opens page'] = $settingsOpened
+    if ($settingsOpened) {
+        Start-Sleep -Milliseconds 500
+        $shotSettings = Save-WindowPng -Hwnd $mainHwnd -Path (Join-Path $shotDirFull 'upgrade_04_settings.png')
+        Write-Check $(if ($shotSettings.Saved) { 'PASS' } else { 'WARN' }) ("screenshot settings: saved=" + $shotSettings.Saved + " distinct=" + $shotSettings.Distinct + " bytes=" + $shotSettings.Bytes)
+
+        # Fast boot toggle -> Save changes -> config.json quickBoot flips, process alive, page auto-closes.
+        $qbBefore = & $readQuickBoot
+        Send-ClientClick -Hwnd $mainHwnd -X $qbX -Y $qbY | Out-Null
+        Start-Sleep -Milliseconds 300
+        $shotToggled = Save-WindowPng -Hwnd $mainHwnd -Path (Join-Path $shotDirFull 'upgrade_04b_settings_toggled.png')
+        Send-ClientClick -Hwnd $mainHwnd -X $saveClickX -Y $saveClickY | Out-Null
+        $autoClosed = & $waitSettingsClosed
+        $qbAfter = & $readQuickBoot
+        $alive = -not $launchedProc.HasExited
+        $changed = ($null -ne $qbBefore -and $null -ne $qbAfter -and ($qbBefore -ne $qbAfter))
+        Write-Check $(if ($changed -and $alive -and $autoClosed) { 'PASS' } else { 'FAIL' }) ("quickBoot toggle + Save changes: before=" + $qbBefore + " after=" + $qbAfter + " alive=" + $alive + " pageClosed=" + $autoClosed)
+        $results['settings quickBoot toggle saved'] = ($changed -and $alive -and $autoClosed)
+
+        # Restore original quickBoot by reopening settings, toggling back, saving.
+        if ($changed) {
+            Send-ClientClick -Hwnd $mainHwnd -X $gearX -Y $gearY | Out-Null
+            $reopened = & $waitSettingsOpen
+            if ($reopened) {
+                Start-Sleep -Milliseconds 300
+                Send-ClientClick -Hwnd $mainHwnd -X $qbX -Y $qbY | Out-Null
+                Start-Sleep -Milliseconds 300
+                Send-ClientClick -Hwnd $mainHwnd -X $saveClickX -Y $saveClickY | Out-Null
+                $reclosed = & $waitSettingsClosed
+                $qbRestored = & $readQuickBoot
+                $restoredOk = ($qbRestored -eq $qbBefore)
+                Write-Check $(if ($restoredOk -and $reclosed) { 'PASS' } else { 'FAIL' }) ("quickBoot restored: value=" + $qbRestored + " (original " + $qbBefore + ") pageClosed=" + $reclosed)
+                $results['settings quickBoot restored'] = ($restoredOk -and $reclosed)
+            } else {
+                Write-Check 'FAIL' "could not reopen settings to restore quickBoot"
+            }
+        }
+
+        # If still open for any reason, close via pinned X (fallback Esc).
+        $qAfter = Get-QtState -MainHwnd $mainHwnd -QtHwnd $qtHwnd
+        if ($qAfter -and (-not $qAfter.Visible)) {
+            Send-ClientClick -Hwnd $mainHwnd -X ($clientW - 34) -Y 30 | Out-Null
+            $closed = & $waitSettingsClosed
+            if (-not $closed) { Send-Key -Hwnd $mainHwnd -Vk 0x1B | Out-Null; Start-Sleep -Milliseconds 600; $qAfter = Get-QtState -MainHwnd $mainHwnd -QtHwnd $qtHwnd; $closed = ($qAfter -and $qAfter.Visible) }
+            Write-Check $(if ($closed) { 'PASS' } else { 'FAIL' }) ("settings X closed page (Qt child visible again): " + $closed)
+            $results['settings X closes page'] = $closed
+        }
     }
 
-    # --- G. keymap overlay F1 toggle ---------------------------------------
+    # --- G. keymap overlay via rail keymap button ---------------------------
     if ($qtHwnd -ne 0) {
-        Send-Key -Hwnd $mainHwnd -Vk $script:VK_F1 | Out-Null
-        Start-Sleep -Milliseconds 500
-        $sKm = Save-WindowPng -Hwnd $mainHwnd -Path (Join-Path $shotDirFull 'upgrade_05_keymap.png')
-        Write-Check $(if ($sKm.Saved) { 'PASS' } else { 'WARN' }) ("keymap overlay screenshot: saved=" + $sKm.Saved + " distinct=" + $sKm.Distinct)
-        Send-Key -Hwnd $mainHwnd -Vk $script:VK_F1 | Out-Null
-        Start-Sleep -Milliseconds 400
+        $logLines = @(Read-LogTail -Path (Join-Path $exeDir 'logs\vexora.log'))
+        $ovBefore = @($logLines | Where-Object { $_ -match 'keymap overlay opened' }).Count
+        Send-ClientClick -Hwnd $mainHwnd -X $railX -Y $railKeymapY | Out-Null
+        $ovDeadline = (Get-Date).AddMilliseconds(2500)
+        $ovOpened = $false
+        while ((Get-Date) -lt $ovDeadline) {
+            Start-Sleep -Milliseconds 120
+            $logLines = @(Read-LogTail -Path (Join-Path $exeDir 'logs\vexora.log'))
+            $ovAfter = @($logLines | Where-Object { $_ -match 'keymap overlay opened' }).Count
+            $q = Get-QtState -MainHwnd $mainHwnd -QtHwnd $qtHwnd
+            if ($ovAfter -gt $ovBefore -and $q -and (-not $q.Visible)) { $ovOpened = $true; break }
+        }
+        Write-Check $(if ($ovOpened) { 'PASS' } else { 'FAIL' }) ("rail keymap button opened overlay (Qt hidden + log): " + $ovOpened)
+        $results['rail keymap overlay opens'] = $ovOpened
+        if ($ovOpened) {
+            Start-Sleep -Milliseconds 400
+            $sKm = Save-WindowPng -Hwnd $mainHwnd -Path (Join-Path $shotDirFull 'upgrade_05_keymap.png')
+            Write-Check $(if ($sKm.Saved) { 'PASS' } else { 'WARN' }) ("keymap overlay screenshot: saved=" + $sKm.Saved + " distinct=" + $sKm.Distinct)
+            Send-ClientClick -Hwnd $mainHwnd -X $railX -Y $railKeymapY | Out-Null
+            $closeDl = (Get-Date).AddMilliseconds(2500)
+            $ovClosed = $false
+            while ((Get-Date) -lt $closeDl) {
+                Start-Sleep -Milliseconds 120
+                $q = Get-QtState -MainHwnd $mainHwnd -QtHwnd $qtHwnd
+                if ($q -and $q.Visible) { $ovClosed = $true; break }
+            }
+            Write-Check $(if ($ovClosed) { 'PASS' } else { 'FAIL' }) ("rail keymap button closed overlay (Qt visible): " + $ovClosed)
+            $results['rail keymap overlay closes'] = $ovClosed
+        }
     }
 
     # --- F. frontend memory -------------------------------------------------

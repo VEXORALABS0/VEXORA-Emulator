@@ -460,6 +460,13 @@ try {
     }
 
     # --- check F1: SendInput F1 opens / closes the keymap overlay ----------
+    # The overlay hides the embedded Qt child, so wait for the child to embed first.
+    $qtWaitDeadline = (Get-Date).AddSeconds(40)
+    while ([VxInputNative]::WindowAlive($hwnd) -and (Get-Date) -lt $qtWaitDeadline) {
+        $qtProbe = [VxInputNative]::FindQtChild($hwnd)
+        if ($qtProbe[0] -ne 0) { break }
+        Start-Sleep -Milliseconds 500
+    }
     if ([VxInputNative]::WindowAlive($hwnd)) {
         $f1Open = Test-F1OverlayToggle -MainHwnd $hwnd -LogPath $logPath -ExpectVisible $false -LogPattern 'keymap overlay opened'
         $f1OpenOk = $f1Open.Ok

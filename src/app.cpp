@@ -1,5 +1,6 @@
 // VEXORA Emulator - application core: state, actions, frame composition.
 #include "app.h"
+#include "bs_actions.h"
 #include "guest_ui.h"
 #include "main_window.h"
 #include "ui_panels.h"
@@ -320,6 +321,9 @@ bool App::Init(HWND window, HINSTANCE inst) {
   }
   emu.Init(hwnd, engineDir, emulatorPath, &adb, [this](const std::string& line) { Log(line); });
   guest::Init(&adb, exeDir);
+  bs::Init(&adb, [this](const std::string& line) { Log(line); },
+           [this](const std::string& text, int kind) { PostToast(text, kind); }, exeDir, engineDir,
+           emulatorPath, config.avdName);
 
   Log("VEXORA Emulator started");
   Log(theme::LogoReady() ? "brand: VEXORA emblem texture loaded"
@@ -366,6 +370,9 @@ void App::RecheckEngine() {
     });
   }
   emu.Init(hwnd, engineDir, emulatorPath, &adb, [this](const std::string& line) { Log(line); });
+  bs::Init(&adb, [this](const std::string& line) { Log(line); },
+           [this](const std::string& text, int kind) { PostToast(text, kind); }, exeDir, engineDir,
+           emulatorPath, config.avdName);
   statusLine = "engine standby - " + config.avdName;
   PostToast("Engine found", 1);
 }
@@ -414,8 +421,8 @@ void App::ComputeLayout() {
     layout.sideBarW = 0.0f;
     layout.statusBarH = 0.0f;
   } else {
-    layout.topBarH = 46.0f;
-    layout.sideBarW = 52.0f;
+    layout.topBarH = 34.0f;
+    layout.sideBarW = railCollapsed ? 0.0f : 38.0f;
     layout.statusBarH = 0.0f;
   }
   layout.canvasMin = ImVec2(0.0f, layout.topBarH);
@@ -528,6 +535,10 @@ void App::LaunchEngine() {
   }
   std::string err;
   if (!PatchAvdConfig(config.avdName, config, &err)) Log("avd config warning: " + err);
+  // Re-bind the BlueStacks-parity backends to the selected primary AVD before launch.
+  bs::Init(&adb, [this](const std::string& line) { Log(line); },
+           [this](const std::string& text, int kind) { PostToast(text, kind); }, exeDir, engineDir,
+           emulatorPath, config.avdName);
   if (!emu.Start(config, err)) {
     PostToast("Launch failed: " + err, 3);
     Log("launch failed: " + err);
@@ -539,6 +550,10 @@ void App::LaunchEngine() {
 void App::StopEngine() {
   restartAt = 0;
   km.SetEnabled(false);
+  // End guest-side recorder sessions before the emulator dies under them.
+  if (bs::IsVideoRecording()) bs::StopVideoRecord(screenshotsDir);
+  if (bs::MacroRecording()) bs::MacroRecordStop();
+  if (bs::MacroPlaying()) bs::MacroStop();
   guest::Invalidate();
   emu.Stop();
   injector.Stop();
@@ -547,8 +562,8 @@ void App::StopEngine() {
   appTabs.clear();
   foregroundPackage.clear();
   activeAppTab = 0;
-  showVolumePanel = false;
-  showToolsFlyout = false;
+  railPanel = RailPanel::None;
+  syncInput = false;
   launcherEnsured = false;
 }
 
@@ -644,8 +659,7 @@ void App::InstallApkFile(const std::string& apkPath) {
 void App::ToggleFullscreen() {
   fullscreen = !fullscreen;
   // Rail popups never survive a fullscreen switch.
-  showVolumePanel = false;
-  showToolsFlyout = false;
+  railPanel = RailPanel::None;
   if (fullscreen) {
     if (km.OverlayActive()) ToggleOverlay(false);
     if (showSettings) showSettings = false;
@@ -712,6 +726,10 @@ void App::OpenScreenshotsFolder() {
 void App::SendKey(int keyCode) {
   if (!emu.IsRunning()) {
     PostToast("Engine is not running", 2);
+    return;
+  }
+  if (syncInput) {
+    bs::BroadcastKey(keyCode);
     return;
   }
   adb.Enqueue({"shell", "input", "keyevent", std::to_string(keyCode)},
@@ -820,6 +838,9 @@ void App::Frame(float dt) {
       }
     } else if (st == EmulatorHost::State::Failed) {
       km.SetEnabled(false);
+      if (bs::IsVideoRecording()) bs::StopVideoRecord(screenshotsDir);
+      if (bs::MacroRecording()) bs::MacroRecordStop();
+      if (bs::MacroPlaying()) bs::MacroStop();
       guest::Invalidate();
       PostToast("Engine failed: " + emu.LastError(), 3);
       Log("engine failed: " + emu.LastError());
@@ -827,10 +848,13 @@ void App::Frame(float dt) {
       appTabs.clear();
       foregroundPackage.clear();
       activeAppTab = 0;
-      showVolumePanel = false;
-      showToolsFlyout = false;
+      railPanel = RailPanel::None;
+      syncInput = false;
     } else if (st == EmulatorHost::State::Stopped) {
       km.SetEnabled(false);
+      if (bs::IsVideoRecording()) bs::StopVideoRecord(screenshotsDir);
+      if (bs::MacroRecording()) bs::MacroRecordStop();
+      if (bs::MacroPlaying()) bs::MacroStop();
       guest::Invalidate();
       if (lastEngineState_ != EmulatorHost::State::Stopped) Log("engine stopped");
       inputBridgeStarted = false;
@@ -838,8 +862,8 @@ void App::Frame(float dt) {
       appTabs.clear();
       foregroundPackage.clear();
       activeAppTab = 0;
-      showVolumePanel = false;
-      showToolsFlyout = false;
+      railPanel = RailPanel::None;
+      syncInput = false;
       launcherEnsured = false;
       statusLine = "engine standby - " + config.avdName;
     } else if (st == EmulatorHost::State::Launching) {
@@ -919,7 +943,6 @@ void App::Frame(float dt) {
     }
   }
 
-  if (km.OverlayActive()) ui::DrawKeymapOverlay(*this);
   if (showLogs) ui::DrawLogDrawer(*this);
 
   // Toasts (bottom-right of the canvas; skipped while the native emulator child
@@ -955,6 +978,9 @@ void App::Frame(float dt) {
       bottom -= th + 8.0f;
     }
   }
+
+  // Drawn into the root draw list while ##root is active (see DrawKeymapOverlay).
+  if (km.OverlayActive()) ui::DrawKeymapOverlay(*this);
 
   ImGui::End();
   ImGui::PopStyleVar();

@@ -149,7 +149,10 @@ try {
         Remove-Item -LiteralPath $sumsPath -Force
     }
     $files = Get-ChildItem -LiteralPath $dist -File -Recurse |
-        Where-Object { $_.Name -ne 'SHA256SUMS.txt' } |
+        Where-Object {
+            $_.Name -ne 'SHA256SUMS.txt' -and
+            -not $_.FullName.StartsWith((Join-Path $dist 'logs') + '\', [System.StringComparison]::OrdinalIgnoreCase)
+        } |
         Sort-Object FullName
 
     $lines = New-Object System.Collections.Generic.List[string]

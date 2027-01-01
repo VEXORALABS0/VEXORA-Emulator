@@ -284,6 +284,9 @@ void DrawTapControl(ImDrawList* dl, const KeymapControl& c, ImVec2 v0, float vw,
 
 }  // namespace
 
+// Drawn into the caller's active window (##root) draw list: a separate top-level
+// ImGui::Begin("##keymap_editor") is ordered before ##root in 1.91.9b and gets
+// covered by the root background, leaving the viewport blank.
 void DrawKeymapOverlay(App& app) {
   const Layout& l = app.layout;
   if (!l.viewportValid) return;
@@ -295,19 +298,6 @@ void DrawKeymapOverlay(App& app) {
 
   KeymapProfile& prof = app.km.Profile();
 
-  const ImGuiWindowFlags flags =
-      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
-      ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
-      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
-      ImGuiWindowFlags_NoBackground;
-
-  ImGui::SetNextWindowPos(v0);
-  ImGui::SetNextWindowSize(ImVec2(vw, vh));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-  ImGui::Begin("##keymap_editor", nullptr, flags);
   ImDrawList* dl = ImGui::GetWindowDrawList();
 
   // Floating panel geometry (sits inside the viewport with a dim backdrop behind it).
@@ -483,14 +473,15 @@ void DrawKeymapOverlay(App& app) {
     }
   }
 
-  // Sliders (cursor coordinates are window-relative, window origin is v0).
+  // Sliders (cursor coordinates are window-relative; the caller's window origin is 0,0
+  // only if ##root; add v0 so this works from any active window).
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
-  ImGui::SetCursorPos(ImVec2(margin + 16.0f, margin + 25.0f));
+  ImGui::SetCursorPos(ImVec2(v0.x + margin + 16.0f, v0.y + margin + 25.0f));
   ImGui::SetNextItemWidth(150.0f);
   if (ImGui::SliderFloat("##km_sens", &prof.mouseSensitivity, 0.2f, 3.0f, "%.2fx")) {
     app.overlayDirty = true;
   }
-  ImGui::SetCursorPos(ImVec2(margin + 180.0f, margin + 25.0f));
+  ImGui::SetCursorPos(ImVec2(v0.x + margin + 180.0f, v0.y + margin + 25.0f));
   ImGui::SetNextItemWidth(132.0f);
   float dpadR = prof.dpadRadius;
   if (ImGui::SliderFloat("##km_dpadr", &dpadR, 0.05f, 0.2f, "%.3f")) {
@@ -499,7 +490,7 @@ void DrawKeymapOverlay(App& app) {
   }
   ImGui::PopStyleVar();
 
-  ImGui::SetCursorPos(ImVec2(margin + btnX, margin + 15.0f));
+  ImGui::SetCursorPos(ImVec2(v0.x + margin + btnX, v0.y + margin + 15.0f));
   if (theme::GhostButton("RESET", ImVec2(resetW, 34.0f))) {
     const std::string keepName = prof.name;
     KeymapProfile fresh = KeymapProfile::Default();
@@ -508,7 +499,7 @@ void DrawKeymapOverlay(App& app) {
     app.overlayDirty = true;
     app.PostToast("Keymap reset to defaults", 0);
   }
-  ImGui::SetCursorPos(ImVec2(margin + btnX + resetW + gap, margin + 15.0f));
+  ImGui::SetCursorPos(ImVec2(v0.x + margin + btnX + resetW + gap, v0.y + margin + 15.0f));
   if (theme::AccentButton("SAVE PROFILE", ImVec2(saveW, 34.0f), theme::kOrange)) {
     app.SaveProfile();
   }
@@ -549,9 +540,7 @@ void DrawKeymapOverlay(App& app) {
                 theme::kTextDim, hint);
   }
 
-  ImGui::End();
-  ImGui::PopStyleColor();
-  ImGui::PopStyleVar(2);
+  return;
 }
 
 }  // namespace vx::ui

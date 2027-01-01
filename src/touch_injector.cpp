@@ -2,6 +2,7 @@
 // Path A ("sendevent"): persistent `adb shell` + evdev protocol B (multitouch) or
 // single-touch ABS_X/ABS_Y. Path B ("input"): fallback `adb shell input tap|swipe`.
 #include "touch_injector.h"
+#include "bs_actions.h"
 #include "proc.h"
 
 #include <algorithm>
@@ -736,6 +737,8 @@ void TouchInjector::Enqueue(const TouchEvent& ev) {
       d.dropped.fetch_add(1);
       return;
     }
+    // Operation recorder: capture accepted touch events before they are queued.
+    if (bs::MacroRecording()) bs::CaptureTouch(ev);
     d.queue.push_back(ev);
   }
   d.cv.notify_one();

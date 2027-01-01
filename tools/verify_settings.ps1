@@ -6,17 +6,19 @@
 #      the main window titled VEXORA.
 #   2. Wait up to -WaitSec seconds for the embedded Qt emulator child inside the
 #      VexoraViewportHost child (visible, under host, >= 600x300).
-#   3. Click the rail gear via posted WM_MOUSEMOVE / WM_LBUTTONDOWN / WM_LBUTTONUP
-#      at client (clientW - 56 + 28, 538). Assert the embedded Qt child is hidden
-#      while the settings page is open (shell hides the native child while a
-#      panel covers the viewport).
+#   3. Click the right-rail gear (parity rail idx 0) via posted WM_MOUSEMOVE /
+#      WM_LBUTTONDOWN / WM_LBUTTONUP at client (clientW - 26, firstRailCenterY)
+#      -- pinned from sidebar.cpp: rail x = W - 52; 15 buttons, adaptive size
+#      btn = clamp(floor((H-120)/15), 26, 40), first center = 56 + floor(btn/2)
+#      (640 -> 73, 768 -> 76). Assert the embedded Qt child is hidden while the
+#      full-page settings overlay is open.
 #   4. PrintWindow(main, PW_RENDERFULLCONTENT) -> $env:TEMP\vexora_settings.png.
 #      Assert the capture is non-blank and distinctColors >= 6.
-#   5. Click the settings X at client (clientW - 34, 34). If the Qt child does not
-#      come back within 2s, fall back to the centered 660x460 modal header X
-#      (clientW/2 + 300, clientH/2 - 201) and wait up to 4s more. Assert the Qt
-#      child is visible again (settings closed).
-#      The script NEVER clicks the Save / Save & Restart buttons.
+#   5. Click the settings page X at client (clientW - 34, 30) -- pinned from
+#      sidebar.cpp: bx = W - 52, by = 12, 36x36 button. If the Qt child does not
+#      come back within 2s, post Esc (VK_ESCAPE) and wait up to 4s more. Assert
+#      the Qt child is visible again (settings closed).
+#      The script NEVER clicks the Save changes button.
 #   6. Post WM_CLOSE and assert the process exits within 10s with exit code 0.
 #
 # Exit code 0 only if every assertion passes. Cleanup only stops the Vexora PID
@@ -499,8 +501,11 @@ try {
     Write-Host "------------------------------------------------------------"
     Write-Host " Click rail gear -> open settings"
     Write-Host "------------------------------------------------------------"
-    $gearX = $clientW - 56 + 28
-    $gearY = 538
+    $railBtn = [Math]::Floor(($clientH - 120.0) / 15.0)
+    if ($railBtn -gt 40.0) { $railBtn = 40.0 }
+    if ($railBtn -lt 26.0) { $railBtn = 26.0 }
+    $gearX = $clientW - 26
+    $gearY = [int](56.0 + [Math]::Floor($railBtn / 2.0))
     $settingsOpened = $false
     $qtState = $null
     $attempts = 0
@@ -561,7 +566,7 @@ try {
     $restoredVisible = $false
     if ($settingsOpened) {
         $closeX = $clientW - 34
-        $closeY = 34
+        $closeY = 30
         $closeClickOk = Send-ClientClick -Hwnd $mainHwnd -X $closeX -Y $closeY
         Write-Check 'INFO' ("clicked settings X at client (" + $closeX + "," + $closeY + ") via WM_MOUSEMOVE/WM_LBUTTONDOWN/WM_LBUTTONUP: posted=" + $closeClickOk)
         $closeDeadline = (Get-Date).AddMilliseconds(2000)
@@ -572,13 +577,12 @@ try {
             try { if ($launchedProc.HasExited) { break } } catch {}
         }
         if (-not $restoredVisible) {
-            # Fallback for the centered 660x460 modal header close button:
-            # wp = ((W-660)/2, (H-460)/2), button center = (wp.x + 630, wp.y + 29).
-            $modalX = [int][Math]::Round($clientW / 2.0 + 660.0 / 2.0 - 30.0)
-            $modalY = [int][Math]::Round($clientH / 2.0 - 460.0 / 2.0 + 29.0)
-            Write-Check 'INFO' ("primary X click did not restore Qt child; trying centered modal header X at client (" + $modalX + "," + $modalY + ")")
-            $modalClickOk = Send-ClientClick -Hwnd $mainHwnd -X $modalX -Y $modalY
-            Write-Check 'INFO' ("clicked modal X: posted=" + $modalClickOk)
+            # Fallback: Esc closes the settings page (sidebar.cpp handles Esc).
+            Write-Check 'INFO' "primary X click did not restore Qt child; posting Esc"
+            $escDown = [VxSetNative]::PostMessageW([IntPtr]$mainHwnd, [uint32]$script:WM_KEYDOWN, [IntPtr]0x1B, [IntPtr]1)
+            Start-Sleep -Milliseconds 40
+            $escUp = [VxSetNative]::PostMessageW([IntPtr]$mainHwnd, [uint32]$script:WM_KEYUP, [IntPtr]0x1B, [IntPtr]1)
+            Write-Check 'INFO' ("posted Esc: " + ($escDown -and $escUp))
             $closeDeadline2 = (Get-Date).AddMilliseconds(4000)
             while ((Get-Date) -lt $closeDeadline2) {
                 Start-Sleep -Milliseconds 120

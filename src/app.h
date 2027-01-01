@@ -18,9 +18,9 @@ namespace vx {
 
 struct Layout {
   float width = 0.0f, height = 0.0f;
-  float topBarH = 46.0f;
-  float sideBarW = 52.0f;
-  float statusBarH = 24.0f;
+  float topBarH = 34.0f;
+  float sideBarW = 38.0f;
+  float statusBarH = 0.0f;
   ImVec2 canvasMin{0, 0}, canvasMax{0, 0};      // ImGui screen coords (y-down)
   ImVec2 viewportMin{0, 0}, viewportMax{0, 0};  // fitted Android viewport, screen coords
   RECT viewportPx{0, 0, 0, 0};                  // same rect in client pixels
@@ -37,6 +37,17 @@ struct Toast {
 struct AppTab {
   std::string package;
   std::string label;
+};
+
+// Anchored popups opened from the BlueStacks 5 right rail (one at a time).
+enum class RailPanel {
+  None = 0,
+  Volume,
+  Macro,
+  Instances,
+  Video,
+  SharedFolder,
+  Location
 };
 
 class App {
@@ -102,6 +113,7 @@ class App {
 
   // UI / modal state.
   bool fullscreen = false;
+  bool railCollapsed = false;        // right rail hidden (top bar collapse chevron)
   bool showSettings = false;
   bool showLogs = false;
   AppConfig draftConfig;
@@ -118,13 +130,18 @@ class App {
   // VEXORA shell state: app tabs derived from the guest snapshot, rail popups.
   std::vector<AppTab> appTabs;
   std::string foregroundPackage;
-  int activeAppTab = 0;            // 0 = Home, 1..N = appTabs[index - 1]
-  bool showVolumePanel = false;    // rail volume popup
-  bool showToolsFlyout = false;    // rail additional tools flyout
-  int settingsTab = 0;             // Settings page tab requested by the rail
-  int volumeUiLevel = -1;          // optimistic media volume while a set is in flight
+  int activeAppTab = 0;              // 0 = Home, 1..N = appTabs[index - 1]
+  RailPanel railPanel = RailPanel::None;  // right-rail popup (one at a time)
+  bool syncInput = false;            // rail "Synchronize input" toggle across instances
+  int settingsTab = 0;               // Settings page tab requested by the rail
+  int volumeUiLevel = -1;            // optimistic media volume while a set is in flight
   uint64_t volumeUiAt = 0;
-  bool launcherEnsured = false;    // guest::EnsureLauncher fired once for this run
+  bool launcherEnsured = false;      // guest::EnsureLauncher fired once for this run
+
+  // Rail panel input buffers (locations default: San Francisco).
+  char locationLatBuf[32] = "37.7749";
+  char locationLonBuf[32] = "-122.4194";
+  char newInstanceBuf[48] = "";
 
   std::vector<Toast> toasts;
   std::vector<std::string> logs;

@@ -1,23 +1,23 @@
-// VEXORA Emulator - VEXORA graphite/red theme + vector icon set + textured emblem.
+// VEXORA Emulator - BlueStacks-5 navy palette + thin outline vector icon set + VEXORA emblem.
 #pragma once
 #include "imgui.h"
 
 namespace vx::theme {
 
-// VEXORA palette: black / dark charcoal surfaces + white text + VEXORA red #FF2D3F.
-// Cool blue stays only as a state highlight (keymap overlay D-pad/aim).
-inline constexpr ImU32 kBg = IM_COL32(0x12, 0x13, 0x16, 255);
-inline constexpr ImU32 kBgDeep = IM_COL32(0x08, 0x09, 0x0B, 255);
-inline constexpr ImU32 kSidebar = IM_COL32(0x16, 0x17, 0x1B, 255);
-inline constexpr ImU32 kPanel = IM_COL32(0x18, 0x1A, 0x1E, 255);
-inline constexpr ImU32 kPanelAlt = IM_COL32(0x22, 0x24, 0x29, 255);
-inline constexpr ImU32 kHover = IM_COL32(0x2C, 0x2F, 0x36, 255);
-inline constexpr ImU32 kBorder = IM_COL32(0x2D, 0x30, 0x37, 255);
-inline constexpr ImU32 kText = IM_COL32(0xF2, 0xF3, 0xF5, 255);
-inline constexpr ImU32 kTextDim = IM_COL32(0x9A, 0x9E, 0xA8, 255);
-inline constexpr ImU32 kTextFaint = IM_COL32(0x63, 0x67, 0x70, 255);
+// VEXORA palette: BlueStacks-5 storage navy chrome surfaces + white text + VEXORA red #FF2D3F.
+// The chrome (top bar + right rail) is kSidebar; panels/popups are kPanel/kPanelAlt.
+inline constexpr ImU32 kBg = IM_COL32(0x12, 0x14, 0x2A, 255);
+inline constexpr ImU32 kBgDeep = IM_COL32(0x0E, 0x0E, 0x0E, 255);  // canvas surround
+inline constexpr ImU32 kSidebar = IM_COL32(0x23, 0x26, 0x43, 255);  // top bar + right rail
+inline constexpr ImU32 kPanel = IM_COL32(0x1C, 0x1F, 0x38, 255);
+inline constexpr ImU32 kPanelAlt = IM_COL32(0x2A, 0x2E, 0x50, 255);
+inline constexpr ImU32 kHover = IM_COL32(0x33, 0x39, 0x62, 255);
+inline constexpr ImU32 kBorder = IM_COL32(0x34, 0x3A, 0x60, 255);
+inline constexpr ImU32 kText = IM_COL32(0xEC, 0xEE, 0xF8, 255);
+inline constexpr ImU32 kTextDim = IM_COL32(0xA2, 0xA7, 0xC9, 255);
+inline constexpr ImU32 kTextFaint = IM_COL32(0x6E, 0x73, 0x96, 255);
 inline constexpr ImU32 kOrange = IM_COL32(0xFF, 0x2D, 0x3F, 255);  // VEXORA red accent
-inline constexpr ImU32 kOrangeSoft = IM_COL32(0xFF, 0x2D, 0x3F, 48);
+inline constexpr ImU32 kOrangeSoft = IM_COL32(0xFF, 0x2D, 0x3F, 60);
 inline constexpr ImU32 kBlue = IM_COL32(0x3B, 0x9E, 0xFF, 255);
 inline constexpr ImU32 kBlueSoft = IM_COL32(0x3B, 0x9E, 0xFF, 44);
 inline constexpr ImU32 kGreen = IM_COL32(0x2E, 0xD3, 0x8B, 255);
@@ -36,7 +36,11 @@ enum class Icon {
   Check, Warning, Info, Log, Engine, Save, Target, Aim, Dpad, Tap, Trash,
   ChevronDown, Cpu, Memory, Monitor, Bolt, Fullscreen, FullscreenExit,
   // Added for the VEXORA top bar / right rail.
-  More, Wrench, Power, Restart, Volume, ChevronUp, Snapshot, Folder, Apps
+  More, Wrench, Power, Restart, Volume, ChevronUp, Snapshot, Folder, Apps,
+  // BlueStacks 5 right-rail parity icons.
+  Record, Video, Sync, Location,
+  // BlueStacks 5 top-bar / collapse controls.
+  Help, Menu, Collapse, Expand
 };
 
 // Applies VEXORA style (colors, rounding, padding, borders) to the current ImGui context.
@@ -58,7 +62,8 @@ bool LogoReady();
 
 // Vector icon primitives drawn on the ImDrawList (no image assets required).
 // `center` and `size` are in screen pixels; the icon fits a size x size box.
-void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color, float thickness = 1.7f);
+// Stroke defaults to ~1.5px at 20px for the thin BlueStacks-5 outline look.
+void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color, float thickness = 1.5f);
 // Real VEXORA emblem texture when loaded (tinted), vector hexagon/V fallback otherwise.
 void DrawLogo(ImDrawList* dl, ImVec2 center, float size, ImU32 tint = IM_COL32(255, 255, 255, 255));
 

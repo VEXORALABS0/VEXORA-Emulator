@@ -20,6 +20,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -174,6 +177,17 @@ public class MainActivity extends Activity {
     private SimpleDateFormat longDateFmt;
     private BatteryManager batteryManager;
 
+    // live status: battery + network
+    private int batteryLevel = -1;
+    private int batteryScale = 100;
+    private boolean batteryCharging;
+    private String networkLabel = "OFFLINE";
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private boolean netCallbackRegistered;
+    private BroadcastReceiver batteryReceiver;
+    private boolean batteryReceiverRegistered;
+
     // package listener
     private BroadcastReceiver packageReceiver;
     private boolean receiverRegistered;
@@ -196,6 +210,7 @@ public class MainActivity extends Activity {
         density = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         batteryManager = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         timeFmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
         shortDateFmt = new SimpleDateFormat("EEE, d MMM", Locale.getDefault());
         longDateFmt = new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault());
@@ -220,6 +235,32 @@ public class MainActivity extends Activity {
             @Override
             public void onReceive(Context context, Intent intent) {
                 refreshApps(false);
+            }
+        };
+
+        batteryReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                handleBatteryIntent(intent);
+            }
+        };
+
+        // ConnectivityManager delivers callbacks on its own handler thread; hop to the UI thread
+        // before touching the status chip TextView.
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                postNetworkRefresh();
+            }
+
+            @Override
+            public void onLost(Network network) {
+                postNetworkRefresh();
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                postNetworkRefresh();
             }
         };
 
@@ -267,6 +308,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         registerPackageListener();
+        registerStatusListeners();
         refreshApps(allEntries.isEmpty());
         clockHandler.removeCallbacks(clockRunnable);
         clockRunnable.run();
@@ -286,6 +328,7 @@ public class MainActivity extends Activity {
             }
             receiverRegistered = false;
         }
+        unregisterStatusListeners();
         if (searchEdit != null) {
             hideKeyboard();
         }
@@ -1087,14 +1130,122 @@ public class MainActivity extends Activity {
         headerDate.setText(shortDateFmt.format(now));
         heroDate.setText(longDateFmt.format(now));
         String androidTag = "ANDROID " + Build.VERSION.RELEASE;
-        int cap = -1;
-        try {
-            if (batteryManager != null) {
-                cap = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        statusChip.setText(buildStatusText(androidTag));
+    }
+
+    private void registerStatusListeners() {
+        if (!batteryReceiverRegistered && batteryReceiver != null) {
+            Intent sticky = registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            batteryReceiverRegistered = true;
+            if (sticky != null) {
+                handleBatteryIntent(sticky);
             }
-        } catch (Throwable ignored) {
         }
-        statusChip.setText(cap >= 0 ? (cap + "%  /  " + androidTag) : androidTag);
+        if (!netCallbackRegistered && connectivityManager != null && networkCallback != null) {
+            try {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback);
+                netCallbackRegistered = true;
+            } catch (Throwable t) {
+                Log.w(TAG, "network callback register failed", t);
+            }
+        }
+        refreshNetworkLabel();
+        updateStatusChip();
+    }
+
+    private void unregisterStatusListeners() {
+        if (batteryReceiverRegistered && batteryReceiver != null) {
+            try {
+                unregisterReceiver(batteryReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            batteryReceiverRegistered = false;
+        }
+        if (netCallbackRegistered && connectivityManager != null && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (IllegalArgumentException ignored) {
+            }
+            netCallbackRegistered = false;
+        }
+    }
+
+    private void handleBatteryIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        if (level >= 0 && scale > 0) {
+            batteryLevel = Math.max(0, Math.min(100, Math.round(level * 100f / scale)));
+            batteryScale = scale;
+        }
+        batteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                || status == BatteryManager.BATTERY_STATUS_FULL;
+        updateStatusChip();
+    }
+
+    private void postNetworkRefresh() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                refreshNetworkLabel();
+            }
+        });
+    }
+
+    private void refreshNetworkLabel() {
+        String label = "OFFLINE";
+        try {
+            if (connectivityManager != null) {
+                Network active = connectivityManager.getActiveNetwork();
+                NetworkCapabilities caps = active == null ? null : connectivityManager.getNetworkCapabilities(active);
+                if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        label = "WIFI";
+                    } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                        label = "MOBILE";
+                    } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                        label = "ETHERNET";
+                    } else {
+                        label = "ONLINE";
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "network label failed", t);
+        }
+        networkLabel = label;
+        updateStatusChip();
+    }
+
+    private String buildStatusText(String androidTag) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(networkLabel).append("  |  ");
+        int pct = batteryLevel;
+        if (pct < 0 && batteryManager != null) {
+            try {
+                pct = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (pct >= 0) {
+            sb.append(pct).append('%');
+            if (batteryCharging) {
+                sb.append(" CHG");
+            }
+            sb.append("  |  ");
+        }
+        sb.append(androidTag);
+        return sb.toString();
+    }
+
+    private void updateStatusChip() {
+        if (statusChip == null) {
+            return;
+        }
+        statusChip.setText(buildStatusText("ANDROID " + Build.VERSION.RELEASE));
     }
 
     private void hideKeyboard() {

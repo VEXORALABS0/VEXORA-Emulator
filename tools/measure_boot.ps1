@@ -566,50 +566,114 @@ for ($i = 1; $i -le $Runs; $i++) {
 }
 
 # ----- JSON / CSV output -----
+# PowerShell 5.1 ConvertFrom-Json can hand back a JSON array as one nested array.
+# Flatten record lists before merging so a row is never itself an array (which
+# exported as "System.Object[]" cells in CSV in an earlier ad-hoc cleanup).
+function ConvertTo-CsvField {
+    param([object]$Value)
+    if ($null -eq $Value) { return '' }
+    if ($Value -is [System.Collections.IEnumerable] -and -not ($Value -is [string])) {
+        throw "non-scalar value for CSV field ($($Value.GetType().FullName))"
+    }
+    $s = [string]$Value
+    if ($s -match '[",\r\n]') { return '"' + ($s -replace '"', '""') + '"' }
+    return $s
+}
+
+function Get-FlatRecordList {
+    param([object]$Parsed)
+    $list = New-Object System.Collections.ArrayList
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($Parsed)
+    while ($stack.Count -gt 0) {
+        $item = $stack.Pop()
+        if ($null -eq $item -or $item -is [string]) { continue }
+        if ($item -is [System.Management.Automation.PSCustomObject] -or $item -is [System.Collections.IDictionary]) {
+            [void]$list.Add($item); continue
+        }
+        if ($item -is [System.Collections.IEnumerable]) {
+            $arr = @($item)
+            for ($j = $arr.Count - 1; $j -ge 0; $j--) { $stack.Push($arr[$j]) }
+        }
+    }
+    return @($list.ToArray())
+}
+
 $existing = @()
 if (Test-Path -LiteralPath $JsonPath) {
     try {
-        $raw = Get-Content -LiteralPath $JsonPath -Raw -Encoding UTF8
+        $raw = [System.IO.File]::ReadAllText($JsonPath, [System.Text.Encoding]::UTF8)
         if ($raw.Trim().Length -gt 0) {
-            $parsed = $raw | ConvertFrom-Json
-            if ($parsed -is [System.Array]) { $existing = @($parsed) } elseif ($null -ne $parsed) { $existing = @($parsed) }
+            $parsed = ConvertFrom-Json -InputObject $raw
+            $existing = @(Get-FlatRecordList -Parsed $parsed)
         }
     } catch { $existing = @() }
 }
-$all = @($existing) + @($records)
-try {
-    $json = $all | ConvertTo-Json -Depth 8
-    [System.IO.File]::WriteAllText($JsonPath, $json, (New-Object System.Text.UTF8Encoding($false)))
-} catch { Write-Host "[measure] JSON write failed: $($_.Exception.Message)" }
+$all = New-Object System.Collections.ArrayList
+foreach ($e in @($existing)) { if ($null -ne $e) { [void]$all.Add($e) } }
+foreach ($r in @($records)) { if ($null -ne $r) { [void]$all.Add($r) } }
+$allRows = @($all.ToArray())
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
-$csvRows = @()
-foreach ($r in $all) {
+if ($allRows.Count -gt 0) {
+    try {
+        $json = ConvertTo-Json -InputObject $allRows -Depth 8
+        $jsonTmp = $JsonPath + '.tmp'
+        [System.IO.File]::WriteAllText($jsonTmp, $json, $utf8NoBom)
+        $jsonCheck = ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($jsonTmp, [System.Text.Encoding]::UTF8))
+        $jsonCheckRows = @(Get-FlatRecordList -Parsed $jsonCheck)
+        if ($jsonCheckRows.Count -ne $allRows.Count) { throw "JSON validation row count $($jsonCheckRows.Count) != $($allRows.Count)" }
+        if ([System.IO.File]::Exists($JsonPath)) { [System.IO.File]::Delete($JsonPath) }
+        [System.IO.File]::Move($jsonTmp, $JsonPath)
+    } catch { Write-Host "[measure] JSON write failed: $($_.Exception.Message)" }
+}
+
+$header = 'timestamp,mode,runner,run,success,snapshot,avd,spawned_ms,embedded_ms,adb_online_ms,boot_completed_ms,input_ready_ms,launcher_focus_ms,focus_package,guest_boot_start,guest_enable_screen,notes'
+$lines = New-Object System.Collections.Generic.List[string]
+$lines.Add($header)
+foreach ($r in $allRows) {
     $st = $r.hostStagesMs
     $bootProg = @($r.guestBootProgress)
-    $gpStart = ($bootProg | Where-Object { $_.event -eq 'start' } | Select-Object -First 1)
-    $gpEnable = ($bootProg | Where-Object { $_.event -eq 'enable_screen' } | Select-Object -First 1)
-    $csvRows += [pscustomobject]@{
-        timestamp          = $r.timestamp
-        mode               = $r.mode
-        runner             = $r.runner
-        run                = $r.run
-        success            = $r.success
-        snapshot           = $r.snapshot
-        avd                = $r.avd
-        spawned_ms         = $st.spawned
-        embedded_ms        = $st.embedded
-        adb_online_ms      = $st.'adb-online'
-        boot_completed_ms  = $st.boot_completed
-        input_ready_ms     = $st.input_ready
-        launcher_focus_ms  = $st.'launcher_focused'
-        focus_package      = $r.focusPackage
-        guest_boot_start   = $gpStart.value
-        guest_enable_screen = $gpEnable.value
-        notes              = $r.notes
+    $gpStart = $null
+    $gpEnable = $null
+    foreach ($ev in $bootProg) {
+        if ($null -eq $ev) { continue }
+        if ($ev.event -eq 'start' -and $null -eq $gpStart) { $gpStart = $ev }
+        if ($ev.event -eq 'enable_screen' -and $null -eq $gpEnable) { $gpEnable = $ev }
     }
+    $values = @(
+        $r.timestamp, $r.mode, $r.runner, $r.run, $r.success, $r.snapshot, $r.avd,
+        $(if ($st) { $st.spawned } else { $null }),
+        $(if ($st) { $st.embedded } else { $null }),
+        $(if ($st) { $st.'adb-online' } else { $null }),
+        $(if ($st) { $st.boot_completed } else { $null }),
+        $(if ($st) { $st.input_ready } else { $null }),
+        $(if ($st) { $st.'launcher_focused' } else { $null }),
+        $r.focusPackage,
+        $(if ($gpStart) { $gpStart.value } else { $null }),
+        $(if ($gpEnable) { $gpEnable.value } else { $null }),
+        $r.notes
+    )
+    $fields = @()
+    foreach ($v in $values) { $fields += (ConvertTo-CsvField -Value $v) }
+    $lines.Add(($fields -join ','))
 }
-if ($csvRows.Count -gt 0) {
-    $csvRows | Export-Csv -LiteralPath $CsvPath -NoTypeInformation -Encoding UTF8
+if ($allRows.Count -gt 0) {
+    try {
+        $csvTmp = $CsvPath + '.tmp'
+        [System.IO.File]::WriteAllLines($csvTmp, $lines, $utf8NoBom)
+        $csvCheck = @(Import-Csv -LiteralPath $csvTmp)
+        if ($csvCheck.Count -ne $allRows.Count) { throw "CSV validation row count $($csvCheck.Count) != $($allRows.Count)" }
+        foreach ($row in $csvCheck) {
+            foreach ($p in $row.PSObject.Properties) {
+                if (([string]$p.Value).IndexOf('System.Object[]', [System.StringComparison]::Ordinal) -ge 0) {
+                    throw "CSV validation found System.Object[] in column $($p.Name)"
+                }
+            }
+        }
+        if ([System.IO.File]::Exists($CsvPath)) { [System.IO.File]::Delete($CsvPath) }
+        [System.IO.File]::Move($csvTmp, $CsvPath)
+    } catch { Write-Host "[measure] CSV write failed: $($_.Exception.Message)" }
 }
 Write-Host "[measure] wrote $JsonPath"
 Write-Host "[measure] wrote $CsvPath"
