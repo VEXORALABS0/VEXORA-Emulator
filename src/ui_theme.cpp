@@ -1,10 +1,11 @@
-// VEXORA Emulator - theme + vector icon renderer + textured VEXORA emblem.
+// VEXORA Emulator - BlueStacks-5 navy theme + thin outline vector icon renderer + VEXORA emblem.
 #include "ui_theme.h"
 #include "common.h"
 #include "main_window.h"
 #include "logo_asset.h"
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 
 namespace vx::theme {
 
@@ -70,6 +71,7 @@ void ApplyStyle() {
   s.AntiAliasedLinesUseTex = true;
   s.AntiAliasedFill = true;
 
+  // BlueStacks-5 navy chrome palette: settings, popups, buttons and borders all derive from it.
   ImVec4* c = s.Colors;
   c[ImGuiCol_Text] = ToVec4(kText);
   c[ImGuiCol_TextDisabled] = ToVec4(kTextFaint);
@@ -109,7 +111,7 @@ void ApplyStyle() {
   c[ImGuiCol_TableBorderLight] = ToVec4(WithAlpha(kBorder, 120));
   c[ImGuiCol_TextSelectedBg] = ToVec4(kBlueSoft);
   c[ImGuiCol_NavHighlight] = ToVec4(kOrange);
-  c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.02f, 0.025f, 0.035f, 0.72f);
+  c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.045f, 0.050f, 0.110f, 0.72f);
 }
 
 void LoadFonts(float scale) {
@@ -157,11 +159,17 @@ void DrawLogo(ImDrawList* dl, ImVec2 c, float size, ImU32 tint) {
   dl->AddPolyline(v, 3, mark, 0, 3.0f);
 }
 
+// Vector icon set: thin (default 1.5px at 20px) clean outlines with rounded rects/arcs,
+// no fills except tiny accents (dots, play triangle). Color always comes from the caller.
 void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color, float thickness) {
   const float h = size * 0.5f;
   const float t = thickness;
   auto P = [&](float x, float y) { return ImVec2(center.x + x * h, center.y + y * h); };
   auto L = [&](float x0, float y0, float x1, float y1) { dl->AddLine(P(x0, y0), P(x1, y1), color, t); };
+  auto Poly = [&](std::initializer_list<ImVec2> pts, bool closed = false) {
+    dl->AddPolyline(pts.begin(), static_cast<int>(pts.size()), color,
+                    closed ? ImDrawFlags_Closed : 0, t);
+  };
   auto R = [&](float x0, float y0, float x1, float y1, float r, float th) {
     dl->AddRect(P(x0, y0), P(x1, y1), color, r * h, 0, th);
   };
@@ -170,88 +178,111 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
   };
   auto C = [&](float x, float y, float r, float th) { dl->AddCircle(P(x, y), r * h, color, 24, th); };
   auto CF = [&](float x, float y, float r) { dl->AddCircleFilled(P(x, y), r * h, color, 20); };
+  auto Arc = [&](float cx, float cy, float r, float a0, float a1, int seg = 24) {
+    dl->PathArcTo(P(cx, cy), r * h, a0, a1, seg);
+    dl->PathStroke(color, 0, t);
+  };
+  auto Arrow = [&](float tx, float ty, float dx, float dy, float len) {
+    const float l = std::sqrt(dx * dx + dy * dy);
+    if (l > 1e-6f) { dx /= l; dy /= l; }
+    const float px = -dy, py = dx;
+    ImVec2 wing[3] = {P(tx - dx * len + px * len * 0.72f, ty - dy * len + py * len * 0.72f),
+                      P(tx, ty),
+                      P(tx - dx * len - px * len * 0.72f, ty - dy * len - py * len * 0.72f)};
+    dl->AddPolyline(wing, 3, color, 0, t);
+  };
+  auto RotP = [&](float x, float y, float a) {
+    const float cs = std::cos(a), sn = std::sin(a);
+    return P(x * cs - y * sn, x * sn + y * cs);
+  };
 
   switch (icon) {
     case Icon::Keymap: {
-      R(-0.95f, -0.62f, 0.95f, 0.62f, 0.18f, t);
-      for (int i = 0; i < 4; ++i) {
-        float x = -0.60f + i * 0.40f;
-        RF(x - 0.06f, -0.32f, x + 0.06f, -0.20f, 0.0f);
-        if (i < 3) RF(x + 0.14f, -0.32f, x + 0.26f, -0.20f, 0.0f);
-      }
-      RF(-0.55f, 0.08f, -0.43f, 0.20f, 0.0f);
-      RF(0.43f, 0.08f, 0.55f, 0.20f, 0.0f);
-      RF(-0.22f, 0.22f, 0.22f, 0.34f, 0.04f);
+      // Rounded square + cursor arrow inside.
+      R(-0.88f, -0.84f, 0.88f, 0.84f, 0.16f, t);
+      Poly({P(-0.30f, -0.42f), P(-0.30f, 0.36f), P(-0.08f, 0.16f), P(0.08f, 0.46f),
+            P(0.24f, 0.38f), P(0.08f, 0.10f), P(0.36f, 0.10f)}, true);
       break;
     }
     case Icon::Apk: {
-      R(-0.78f, -0.95f, 0.78f, 0.95f, 0.16f, t);
-      L(0.0f, -0.55f, 0.0f, 0.30f);
-      ImVec2 a[3] = {P(-0.30f, 0.05f), P(0.0f, 0.36f), P(0.30f, 0.05f)};
-      dl->AddPolyline(a, 3, color, 0, t);
-      L(-0.40f, 0.62f, 0.40f, 0.62f);
+      // Tray + down arrow.
+      L(0.0f, -0.84f, 0.0f, 0.22f);
+      Poly({P(-0.34f, -0.14f), P(0.0f, 0.22f), P(0.34f, -0.14f)});
+      Poly({P(-0.82f, 0.30f), P(-0.82f, 0.82f), P(0.82f, 0.82f), P(0.82f, 0.30f)});
       break;
     }
     case Icon::Camera: {
-      R(-0.92f, -0.50f, 0.92f, 0.70f, 0.16f, t);
-      ImVec2 bump[4] = {P(-0.36f, -0.50f), P(-0.24f, -0.76f), P(0.24f, -0.76f), P(0.36f, -0.50f)};
-      dl->AddPolyline(bump, 4, color, 0, t);
-      C(0.0f, 0.10f, 0.36f, t);
-      CF(0.60f, -0.22f, 0.07f);
+      // Viewfinder corners + lens circle.
+      Poly({P(-0.34f, -0.80f), P(-0.82f, -0.80f), P(-0.82f, -0.34f)});
+      Poly({P(0.34f, -0.80f), P(0.82f, -0.80f), P(0.82f, -0.34f)});
+      Poly({P(-0.34f, 0.80f), P(-0.82f, 0.80f), P(-0.82f, 0.34f)});
+      Poly({P(0.34f, 0.80f), P(0.82f, 0.80f), P(0.82f, 0.34f)});
+      C(0.0f, 0.0f, 0.34f, t);
       break;
     }
     case Icon::VolumeUp:
     case Icon::VolumeDown: {
-      ImVec2 spk[7] = {P(-0.88f, -0.26f), P(-0.48f, -0.26f), P(-0.04f, -0.74f), P(-0.04f, 0.74f),
-                       P(-0.48f, 0.26f), P(-0.88f, 0.26f), P(-0.88f, -0.26f)};
-      dl->AddPolyline(spk, 7, color, 0, t);
-      dl->PathArcTo(P(0.0f, 0.0f), 0.42f * h, -0.85f, 0.85f, 14);
-      dl->PathStroke(color, 0, t);
-      if (icon == Icon::VolumeUp) {
-        dl->PathArcTo(P(0.0f, 0.0f), 0.76f * h, -0.85f, 0.85f, 18);
-        dl->PathStroke(color, 0, t);
-      }
+      // Speaker outline + plus / minus.
+      Poly({P(-0.88f, -0.20f), P(-0.52f, -0.20f), P(-0.12f, -0.64f), P(-0.12f, 0.64f),
+            P(-0.52f, 0.20f), P(-0.88f, 0.20f)}, true);
+      L(0.34f, 0.0f, 0.84f, 0.0f);
+      if (icon == Icon::VolumeUp) L(0.59f, -0.25f, 0.59f, 0.25f);
       break;
     }
     case Icon::Rotate: {
-      dl->PathArcTo(center, 0.68f * h, -3.6f, -0.5f, 28);
-      dl->PathStroke(color, 0, t);
-      // Arrow head at the arc end (angle -0.5 rad).
-      float ax = center.x + std::cos(-0.5f) * 0.68f * h;
-      float ay = center.y + std::sin(-0.5f) * 0.68f * h;
-      dl->AddTriangleFilled(ImVec2(ax + 0.20f * h, ay - 0.02f * h), ImVec2(ax - 0.16f * h, ay - 0.22f * h),
-                            ImVec2(ax - 0.06f * h, ay + 0.22f * h), color);
-      CF(0.0f, 0.0f, 0.10f);
+      // Phone + rotation arrow.
+      R(-0.26f, -0.56f, 0.26f, 0.56f, 0.10f, t);
+      L(-0.09f, 0.38f, 0.09f, 0.38f);
+      Arc(0.0f, 0.0f, 0.80f, -2.85f, -0.35f, 24);
+      Arrow(0.80f * std::cos(-0.35f), 0.80f * std::sin(-0.35f),
+            -std::sin(-0.35f), std::cos(-0.35f), 0.26f);
       break;
     }
     case Icon::Shake: {
-      R(-0.34f, -0.88f, 0.34f, 0.88f, 0.14f, t);
-      L(-0.12f, 0.66f, 0.12f, 0.66f);
-      dl->PathArcTo(P(-0.62f, 0.0f), 0.5f * h, 2.35f, 3.9f, 8);
-      dl->PathStroke(color, 0, t);
-      dl->PathArcTo(P(0.62f, 0.0f), 0.5f * h, -0.78f, 0.78f, 8);
-      dl->PathStroke(color, 0, t);
+      // Tilted phone + motion arcs.
+      const float ang = -0.30f;
+      Poly({RotP(-0.28f, -0.62f, ang), RotP(0.28f, -0.62f, ang),
+            RotP(0.28f, 0.62f, ang), RotP(-0.28f, 0.62f, ang)}, true);
+      Poly({RotP(-0.09f, 0.46f, ang), RotP(0.09f, 0.46f, ang)});
+      Arc(-0.60f, 0.0f, 0.40f, 2.35f, 3.85f, 14);
+      Arc(0.60f, 0.0f, 0.40f, -0.79f, 0.79f, 14);
       break;
     }
     case Icon::Gear: {
-      C(0.0f, 0.0f, 0.36f, t);
-      for (int i = 0; i < 8; ++i) {
-        float a = i * 0.785398f;
-        L(std::cos(a) * 0.58f, std::sin(a) * 0.58f, std::cos(a) * 0.86f, std::sin(a) * 0.86f);
+      // 8-tooth cog outline + center circle.
+      const float outer = 0.86f, inner = 0.58f;
+      const int teeth = 8;
+      const float step = 6.2831853f / teeth;
+      ImVec2 cog[32];
+      for (int i = 0; i < teeth; ++i) {
+        const float a = i * step - 1.5707963f;
+        cog[i * 4 + 0] = P(std::cos(a - 0.16f) * outer, std::sin(a - 0.16f) * outer);
+        cog[i * 4 + 1] = P(std::cos(a + 0.16f) * outer, std::sin(a + 0.16f) * outer);
+        cog[i * 4 + 2] = P(std::cos(a + 0.21f) * inner, std::sin(a + 0.21f) * inner);
+        cog[i * 4 + 3] = P(std::cos(a + step - 0.21f) * inner, std::sin(a + step - 0.21f) * inner);
       }
+      dl->AddPolyline(cog, 32, color, ImDrawFlags_Closed, t);
+      C(0.0f, 0.0f, 0.26f, t);
       break;
     }
     case Icon::Back: {
-      ImVec2 tri[3] = {P(0.55f, -0.62f), P(-0.55f, 0.0f), P(0.55f, 0.62f)};
-      dl->AddTriangleFilled(tri[0], tri[1], tri[2], color);
+      // Left arrow with long shaft.
+      L(0.74f, 0.0f, -0.74f, 0.0f);
+      Poly({P(-0.24f, -0.48f), P(-0.74f, 0.0f), P(-0.24f, 0.48f)});
       break;
     }
     case Icon::Home: {
-      C(0.0f, 0.0f, 0.56f, t);
+      // Outline house with roof peak + door notch at the bottom center.
+      Poly({P(0.0f, -0.82f), P(0.82f, -0.04f), P(0.82f, 0.76f), P(0.30f, 0.76f),
+            P(0.30f, 0.14f), P(-0.30f, 0.14f), P(-0.30f, 0.76f), P(-0.82f, 0.76f),
+            P(-0.82f, -0.04f)}, true);
       break;
     }
     case Icon::Recents: {
-      R(-0.52f, -0.52f, 0.52f, 0.52f, 0.10f, t);
+      // Two overlapping rounded windows/squares (front bottom-right, back top-left).
+      Poly({P(0.26f, -0.26f), P(0.26f, -0.68f), P(0.16f, -0.80f), P(-0.68f, -0.80f),
+            P(-0.80f, -0.68f), P(-0.80f, 0.16f), P(-0.68f, 0.26f), P(-0.26f, 0.26f)});
+      R(-0.26f, -0.26f, 0.82f, 0.82f, 0.14f, t);
       break;
     }
     case Icon::Play: {
@@ -264,30 +295,53 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
       break;
     }
     case Icon::Minimize:
-      L(-0.6f, 0.0f, 0.6f, 0.0f);
+      L(-0.72f, 0.0f, 0.72f, 0.0f);
       break;
     case Icon::Maximize:
-      R(-0.52f, -0.52f, 0.52f, 0.52f, 0.0f, t);
+      R(-0.68f, -0.68f, 0.68f, 0.68f, 0.04f, t);
       break;
     case Icon::Restore: {
-      R(-0.60f, -0.30f, 0.30f, 0.60f, 0.0f, t);
-      L(0.30f, -0.60f, 0.60f, -0.60f);
-      L(0.60f, -0.60f, 0.60f, 0.30f);
-      L(-0.30f, -0.60f, 0.60f, -0.60f);
+      // Overlapping squares (back top-right, front bottom-left).
+      Poly({P(-0.26f, -0.26f), P(-0.26f, -0.68f), P(-0.16f, -0.80f), P(0.68f, -0.80f),
+            P(0.80f, -0.68f), P(0.80f, 0.16f), P(0.68f, 0.26f), P(0.26f, 0.26f)});
+      R(-0.82f, -0.26f, 0.26f, 0.82f, 0.14f, t);
       break;
     }
     case Icon::Close:
-      L(-0.52f, -0.52f, 0.52f, 0.52f);
-      L(-0.52f, 0.52f, 0.52f, -0.52f);
+      L(-0.68f, -0.68f, 0.68f, 0.68f);
+      L(-0.68f, 0.68f, 0.68f, -0.68f);
       break;
+    case Icon::Help: {
+      // Circle + question mark (hook arc, stem, dot).
+      C(0.0f, 0.0f, 0.86f, t);
+      Arc(0.0f, -0.18f, 0.27f, 3.45f, 7.854f, 24);
+      L(0.0f, 0.09f, 0.0f, 0.32f);
+      CF(0.0f, 0.56f, 0.09f);
+      break;
+    }
+    case Icon::Menu:
+      L(-0.74f, -0.46f, 0.74f, -0.46f);
+      L(-0.74f, 0.0f, 0.74f, 0.0f);
+      L(-0.74f, 0.46f, 0.74f, 0.46f);
+      break;
+    case Icon::Collapse: {
+      // Double chevron left.
+      Poly({P(0.02f, -0.52f), P(-0.48f, 0.0f), P(0.02f, 0.52f)});
+      Poly({P(0.50f, -0.52f), P(0.0f, 0.0f), P(0.50f, 0.52f)});
+      break;
+    }
+    case Icon::Expand: {
+      // Double chevron right.
+      Poly({P(-0.02f, -0.52f), P(0.48f, 0.0f), P(-0.02f, 0.52f)});
+      Poly({P(-0.50f, -0.52f), P(0.0f, 0.0f), P(-0.50f, 0.52f)});
+      break;
+    }
     case Icon::Check: {
-      ImVec2 pts[3] = {P(-0.64f, 0.04f), P(-0.20f, 0.48f), P(0.68f, -0.48f)};
-      dl->AddPolyline(pts, 3, color, 0, t);
+      Poly({P(-0.64f, 0.04f), P(-0.20f, 0.48f), P(0.68f, -0.48f)});
       break;
     }
     case Icon::Warning: {
-      ImVec2 tri[4] = {P(0.0f, -0.78f), P(0.88f, 0.72f), P(-0.88f, 0.72f), P(0.0f, -0.78f)};
-      dl->AddPolyline(tri, 4, color, 0, t);
+      Poly({P(0.0f, -0.78f), P(0.88f, 0.72f), P(-0.88f, 0.72f)}, true);
       L(0.0f, -0.28f, 0.0f, 0.22f);
       CF(0.0f, 0.48f, 0.08f);
       break;
@@ -310,7 +364,7 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
     case Icon::Memory: {
       R(-0.46f, -0.46f, 0.46f, 0.46f, 0.10f, t);
       for (int i = -1; i <= 1; ++i) {
-        float o = i * 0.30f;
+        const float o = i * 0.30f;
         L(o, -0.82f, o, -0.46f);
         L(o, 0.46f, o, 0.82f);
         L(-0.82f, o, -0.46f, o);
@@ -327,9 +381,8 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
       break;
     }
     case Icon::Save: {
-      ImVec2 floppy[6] = {P(-0.80f, -0.80f), P(0.46f, -0.80f), P(0.80f, -0.46f),
-                          P(0.80f, 0.80f), P(-0.80f, 0.80f), P(-0.80f, -0.80f)};
-      dl->AddPolyline(floppy, 6, color, 0, t);
+      Poly({P(-0.80f, -0.80f), P(0.46f, -0.80f), P(0.80f, -0.46f),
+            P(0.80f, 0.80f), P(-0.80f, 0.80f)}, true);
       R(-0.42f, -0.80f, 0.26f, -0.34f, 0.02f, t);
       R(-0.48f, 0.10f, 0.48f, 0.80f, 0.02f, t);
       break;
@@ -364,17 +417,14 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
     }
     case Icon::Trash: {
       L(-0.78f, -0.56f, 0.78f, -0.56f);
-      L(-0.28f, -0.56f, -0.20f, -0.86f);
-      L(0.28f, -0.56f, 0.20f, -0.86f);
-      L(-0.20f, -0.86f, 0.20f, -0.86f);
+      Poly({P(-0.28f, -0.56f), P(-0.20f, -0.86f), P(0.20f, -0.86f), P(0.28f, -0.56f)});
       R(-0.56f, -0.56f, 0.56f, 0.86f, 0.10f, t);
       L(-0.18f, -0.24f, -0.18f, 0.54f);
       L(0.18f, -0.24f, 0.18f, 0.54f);
       break;
     }
     case Icon::ChevronDown: {
-      ImVec2 pts[3] = {P(-0.55f, -0.25f), P(0.0f, 0.32f), P(0.55f, -0.25f)};
-      dl->AddPolyline(pts, 3, color, 0, t);
+      Poly({P(-0.55f, -0.25f), P(0.0f, 0.32f), P(0.55f, -0.25f)});
       break;
     }
     case Icon::Bolt: {
@@ -384,23 +434,23 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
       break;
     }
     case Icon::Fullscreen: {
-      // Four outward corner brackets.
-      L(-0.82f, -0.34f, -0.82f, -0.82f); L(-0.82f, -0.82f, -0.34f, -0.82f);
-      L(0.82f, -0.34f, 0.82f, -0.82f);  L(0.82f, -0.82f, 0.34f, -0.82f);
-      L(-0.82f, 0.34f, -0.82f, 0.82f);  L(-0.82f, 0.82f, -0.34f, 0.82f);
-      L(0.82f, 0.34f, 0.82f, 0.82f);    L(0.82f, 0.82f, 0.34f, 0.82f);
+      // Four corner brackets.
+      Poly({P(-0.36f, -0.82f), P(-0.82f, -0.82f), P(-0.82f, -0.36f)});
+      Poly({P(0.36f, -0.82f), P(0.82f, -0.82f), P(0.82f, -0.36f)});
+      Poly({P(-0.36f, 0.82f), P(-0.82f, 0.82f), P(-0.82f, 0.36f)});
+      Poly({P(0.36f, 0.82f), P(0.82f, 0.82f), P(0.82f, 0.36f)});
       break;
     }
     case Icon::FullscreenExit: {
-      // Four inward corner brackets.
-      L(-0.82f, -0.34f, -0.82f, -0.82f); L(-0.82f, -0.82f, -0.34f, -0.82f);
-      L(0.82f, -0.34f, 0.82f, -0.82f);  L(0.82f, -0.82f, 0.34f, -0.82f);
-      L(-0.82f, 0.34f, -0.82f, 0.82f);  L(-0.82f, 0.82f, -0.34f, 0.82f);
-      L(0.82f, 0.34f, 0.82f, 0.82f);    L(0.82f, 0.82f, 0.34f, 0.82f);
-      L(-0.34f, -0.34f, -0.34f, -0.68f); L(-0.34f, -0.68f, -0.68f, -0.68f);
-      L(0.34f, -0.34f, 0.34f, -0.68f);  L(0.34f, -0.68f, 0.68f, -0.68f);
-      L(-0.34f, 0.34f, -0.34f, 0.68f);  L(-0.34f, 0.68f, -0.68f, 0.68f);
-      L(0.34f, 0.34f, 0.34f, 0.68f);    L(0.34f, 0.68f, 0.68f, 0.68f);
+      // Outer frame corners + inward corner brackets.
+      Poly({P(-0.36f, -0.82f), P(-0.82f, -0.82f), P(-0.82f, -0.36f)});
+      Poly({P(0.36f, -0.82f), P(0.82f, -0.82f), P(0.82f, -0.36f)});
+      Poly({P(-0.36f, 0.82f), P(-0.82f, 0.82f), P(-0.82f, 0.36f)});
+      Poly({P(0.36f, 0.82f), P(0.82f, 0.82f), P(0.82f, 0.36f)});
+      Poly({P(-0.34f, -0.34f), P(-0.34f, -0.68f), P(-0.68f, -0.68f)});
+      Poly({P(0.34f, -0.34f), P(0.34f, -0.68f), P(0.68f, -0.68f)});
+      Poly({P(-0.34f, 0.34f), P(-0.34f, 0.68f), P(-0.68f, 0.68f)});
+      Poly({P(0.34f, 0.34f), P(0.34f, 0.68f), P(0.68f, 0.68f)});
       break;
     }
     case Icon::More: {
@@ -417,82 +467,75 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 center, float size, ImU32 color,
       break;
     }
     case Icon::Power: {
-      dl->PathArcTo(center, 0.66f * h, -1.05f, 4.19f, 30);
-      dl->PathStroke(color, 0, t);
+      Arc(0.0f, 0.0f, 0.68f, -1.05f, 4.19f, 30);
       L(0.0f, -0.86f, 0.0f, -0.06f);
       break;
     }
     case Icon::Restart: {
-      dl->PathArcTo(center, 0.66f * h, -2.6f, 1.1f, 26);
-      dl->PathStroke(color, 0, t);
-      // Arrow head at the arc start (upper-left, angle -2.6).
-      float ax = center.x + std::cos(-2.6f) * 0.66f * h;
-      float ay = center.y + std::sin(-2.6f) * 0.66f * h;
-      dl->AddTriangleFilled(ImVec2(ax - 0.26f * h, ay + 0.04f * h), ImVec2(ax + 0.14f * h, ay - 0.18f * h),
-                            ImVec2(ax + 0.08f * h, ay + 0.26f * h), color);
+      Arc(0.0f, 0.0f, 0.68f, -2.55f, 1.15f, 26);
+      Arrow(0.68f * std::cos(1.15f), 0.68f * std::sin(1.15f),
+            -std::sin(1.15f), std::cos(1.15f), 0.28f);
       break;
     }
     case Icon::Volume: {
-      ImVec2 spk[7] = {P(-0.88f, -0.26f), P(-0.48f, -0.26f), P(-0.04f, -0.74f), P(-0.04f, 0.74f),
-                       P(-0.48f, 0.26f), P(-0.88f, 0.26f), P(-0.88f, -0.26f)};
-      dl->AddPolyline(spk, 7, color, 0, t);
-      dl->PathArcTo(P(0.0f, 0.0f), 0.42f * h, -0.85f, 0.85f, 14);
-      dl->PathStroke(color, 0, t);
+      Poly({P(-0.88f, -0.20f), P(-0.52f, -0.20f), P(-0.12f, -0.64f), P(-0.12f, 0.64f),
+            P(-0.52f, 0.20f), P(-0.88f, 0.20f)}, true);
+      Arc(0.12f, 0.0f, 0.44f, -0.85f, 0.85f, 14);
       break;
     }
     case Icon::ChevronUp: {
-      ImVec2 pts[3] = {P(-0.55f, 0.25f), P(0.0f, -0.32f), P(0.55f, 0.25f)};
-      dl->AddPolyline(pts, 3, color, 0, t);
+      Poly({P(-0.55f, 0.25f), P(0.0f, -0.32f), P(0.55f, 0.25f)});
       break;
     }
     case Icon::Snapshot: {
       // Down-arrow into a tray: save snapshot.
       L(0.0f, -0.78f, 0.0f, 0.20f);
-      ImVec2 a[3] = {P(-0.34f, -0.08f), P(0.0f, 0.26f), P(0.34f, -0.08f)};
-      dl->AddPolyline(a, 3, color, 0, t);
-      L(-0.72f, 0.52f, -0.72f, 0.80f);
-      L(-0.72f, 0.80f, 0.72f, 0.80f);
-      L(0.72f, 0.80f, 0.72f, 0.52f);
+      Poly({P(-0.34f, -0.08f), P(0.0f, 0.26f), P(0.34f, -0.08f)});
+      Poly({P(-0.72f, 0.52f), P(-0.72f, 0.80f), P(0.72f, 0.80f), P(0.72f, 0.52f)});
       break;
     }
     case Icon::Folder: {
-      ImVec2 fold[7] = {P(-0.86f, -0.60f), P(-0.24f, -0.60f), P(-0.08f, -0.38f),
-                        P(0.86f, -0.38f), P(0.86f, 0.66f), P(-0.86f, 0.66f), P(-0.86f, -0.60f)};
-      dl->AddPolyline(fold, 7, color, 0, t);
+      // Outline folder with tab.
+      Poly({P(-0.86f, -0.58f), P(-0.38f, -0.58f), P(-0.20f, -0.34f), P(0.86f, -0.34f),
+            P(0.86f, 0.64f), P(-0.86f, 0.64f)}, true);
       break;
     }
     case Icon::Apps: {
-      RF(-0.76f, -0.76f, -0.16f, -0.16f, 0.10f);
-      RF(0.16f, -0.76f, 0.76f, -0.16f, 0.10f);
-      RF(-0.76f, 0.16f, -0.16f, 0.76f, 0.10f);
-      RF(0.16f, 0.16f, 0.76f, 0.76f, 0.10f);
+      // Circular two-arc instance glyph with center dot.
+      Arc(0.0f, 0.0f, 0.78f, -2.72f, -0.42f, 20);
+      Arc(0.0f, 0.0f, 0.78f, 0.42f, 2.72f, 20);
+      CF(0.0f, 0.0f, 0.14f);
       break;
     }
     case Icon::Record: {
-      C(0.0f, 0.0f, 0.62f, t);
-      CF(0.0f, 0.0f, 0.34f);
+      // Rounded screen with small play/dot glyph (macro).
+      R(-0.88f, -0.72f, 0.88f, 0.72f, 0.16f, t);
+      ImVec2 tri[3] = {P(-0.18f, -0.28f), P(0.30f, 0.0f), P(-0.18f, 0.28f)};
+      dl->AddConvexPolyFilled(tri, 3, color);
       break;
     }
     case Icon::Video: {
-      R(-0.92f, -0.52f, 0.34f, 0.52f, 0.14f, t);
-      ImVec2 lens[4] = {P(0.40f, -0.26f), P(0.90f, -0.52f), P(0.90f, 0.52f), P(0.40f, 0.26f)};
-      dl->AddPolyline(lens, 4, color, ImDrawFlags_Closed, t);
+      // Camcorder outline.
+      R(-0.90f, -0.46f, 0.26f, 0.46f, 0.12f, t);
+      Poly({P(0.34f, -0.18f), P(0.86f, -0.44f), P(0.86f, 0.44f), P(0.34f, 0.18f)}, true);
       break;
     }
     case Icon::Sync: {
-      L(-0.78f, -0.34f, 0.56f, -0.34f);
-      ImVec2 ar1[3] = {P(0.34f, -0.62f), P(0.74f, -0.34f), P(0.34f, -0.06f)};
-      dl->AddPolyline(ar1, 3, color, 0, t);
-      L(0.78f, 0.34f, -0.56f, 0.34f);
-      ImVec2 ar2[3] = {P(-0.34f, 0.06f), P(-0.74f, 0.34f), P(-0.34f, 0.62f)};
-      dl->AddPolyline(ar2, 3, color, 0, t);
+      // Two circular arrows (clockwise).
+      Arc(0.0f, 0.0f, 0.70f, 3.50f, 6.05f, 22);
+      Arrow(0.70f * std::cos(6.05f), 0.70f * std::sin(6.05f),
+            -std::sin(6.05f), std::cos(6.05f), 0.30f);
+      Arc(0.0f, 0.0f, 0.70f, 0.45f, 2.95f, 22);
+      Arrow(0.70f * std::cos(2.95f), 0.70f * std::sin(2.95f),
+            -std::sin(2.95f), std::cos(2.95f), 0.30f);
       break;
     }
     case Icon::Location: {
-      C(0.0f, -0.26f, 0.42f, t);
-      CF(0.0f, -0.26f, 0.13f);
-      L(-0.31f, 0.04f, 0.0f, 0.86f);
-      L(0.31f, 0.04f, 0.0f, 0.86f);
+      // Map pin: teardrop outline (true tangent lines to the tip) + center dot.
+      Arc(0.0f, -0.25f, 0.45f, -3.559f, 0.4177f, 24);
+      L(0.4113f, -0.0674f, 0.0f, 0.86f);
+      L(-0.4113f, -0.0674f, 0.0f, 0.86f);
+      CF(0.0f, -0.25f, 0.13f);
       break;
     }
   }

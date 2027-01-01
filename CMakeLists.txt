@@ -51,8 +51,7 @@ set(VEXORA_SOURCES
   src/sidebar.cpp
   src/overlay_ui.cpp
   src/guest_ui.cpp
-  src/bs_actions.cpp
-  src/nav_overlay.cpp)
+  src/bs_actions.cpp)
 
 # Win32 resource script: app icon id 101 (IDI_APPICON) + VERSIONINFO.
 # The RC compiler resolves "vexora.ico" relative to assets/.
