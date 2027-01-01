@@ -786,6 +786,25 @@ void App::UpdateAppTabs() {
     activeAppTab = 0;
     return;
   }
+  // Per-app keymap profile auto-switch: load profiles/<pkg>.json when it exists,
+  // otherwise fall back to default_fps.json. Keeps the editor HUD aligned with
+  // whatever game is in the foreground.
+  {
+    std::string profPath = JoinPath(profilesDir, pkg + ".json");
+    std::string err;
+    vx::KeymapProfile loaded;
+    if (vx::KeymapProfile::Load(profPath, loaded, &err)) {
+      km.SetProfile(loaded);
+      config.keymapProfile = pkg;
+      Log("keymap auto-switched to " + pkg);
+    } else {
+      std::string defPath = JoinPath(profilesDir, "default_fps.json");
+      if (vx::KeymapProfile::Load(defPath, loaded, &err)) {
+        km.SetProfile(loaded);
+        config.keymapProfile = "default_fps";
+      }
+    }
+  }
   auto it = std::find_if(appTabs.begin(), appTabs.end(),
                          [&](const AppTab& t) { return t.package == pkg; });
   AppTab tab;
