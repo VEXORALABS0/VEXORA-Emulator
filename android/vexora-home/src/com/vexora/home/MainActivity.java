@@ -207,7 +207,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        density = getResources().getDisplayMetrics().density;
+        // True fullscreen from the first frame: no title bar, no status bar, and the
+        // immersive-sticky hide state applied again on every focus gain so an incoming
+        // notification banner can never leave the system clock sitting on the VEXORA HOME
+        // header. Status bar text (1:58) colliding with the header was the reported bug.
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                density = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         batteryManager = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -864,7 +871,10 @@ public class MainActivity extends Activity {
         allEntries = loadApps();
         games = new ArrayList<AppEntry>();
         for (AppEntry e : allEntries) {
-            if (e.game) {
+            // User-installed APKs (sideloaded via adb) have no CATEGORY_GAME in their
+            // manifest, so they would never show in the GAME LIBRARY grid. Treat any
+            // non-system app other than VEXORA Home itself as a game entry.
+            if (e.game || (!e.system && !getPackageName().equals(e.packageName))) {
                 games.add(e);
             }
         }

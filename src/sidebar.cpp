@@ -27,7 +27,7 @@ const ImGuiWindowFlags kChromeFlags =
 
 // Top bar / right rail geometry (BlueStacks 5 reference: 30px bar, 33px rail -> VEXORA 34/38).
 constexpr float kTopBarH = 34.0f;
-constexpr float kRailW = 38.0f;
+constexpr float kRailW = 52.0f;
 constexpr float kTopBtn = 32.0f;  // right-side top bar button box
 
 // Right rail: 14 top tools, 4 bottom pinned buttons (34px on a 36px pitch, 4px bottom pad).

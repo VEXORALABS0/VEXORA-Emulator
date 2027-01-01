@@ -422,7 +422,7 @@ void App::ComputeLayout() {
     layout.statusBarH = 0.0f;
   } else {
     layout.topBarH = 34.0f;
-    layout.sideBarW = railCollapsed ? 0.0f : 38.0f;
+    layout.sideBarW = railCollapsed ? 0.0f : 52.0f;
     layout.statusBarH = 0.0f;
   }
   layout.canvasMin = ImVec2(0.0f, layout.topBarH);

@@ -749,6 +749,28 @@ void PullSharedFolder(const std::string& hostDir) {
   });
 }
 
+void SyncSharedFolder(const std::string& hostDir) {
+  const std::string dir = hostDir.empty() ? SharedFolderPath() : hostDir;
+  EnsureDir(dir);
+  PushSharedFolder(dir);
+  PullSharedFolder(dir);
+}
+
+void FreeRam() {
+  AdbBridge* adb = RequireAdb();
+  if (!adb) return;
+  adb->EnqueueJob([adb]() {
+    std::string out;
+    adb->Run({"shell", "am", "kill-all"}, nullptr, 5000);
+    adb->Run({"shell", "pm", "trim-caches", "9999999999"}, &out, 10000);
+    adb->Run({"shell", "sh", "-c",
+             "for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do "
+             "echo performance > $f 2>/dev/null; done"}, nullptr, 5000);
+    PostLog("game boost: background apps killed, caches trimmed, performance governor requested");
+    PostToast("Game Boost applied", 2);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Multi-instance manager
 // ---------------------------------------------------------------------------

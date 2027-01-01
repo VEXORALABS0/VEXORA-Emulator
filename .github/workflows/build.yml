@@ -57,10 +57,24 @@ jobs:
           New-Item -ItemType Directory -Force -Path 'dist\logs' | Out-Null
           Compress-Archive -Path 'dist\*' -DestinationPath 'Vexora-Windows-x64.zip' -Force
 
-      - name: Upload release artifact
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          "C:\Program Files (x86)\Inno Setup 6" | Out-Null
+
+      - name: Build custom installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC not found" }
+          & $iscc "installer\vexora.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+
+      - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Vexora-Windows-x64
-          path: Vexora-Windows-x64.zip
+          name: VEXORA-Installer
+          path: dist\VEXORA-Setup-*.exe
           if-no-files-found: error
           retention-days: 30

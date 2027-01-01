@@ -49,6 +49,10 @@ bool IsVideoRecording();
 std::string SharedFolderPath();
 void PushSharedFolder(const std::string& hostDir);  // host -> guest
 void PullSharedFolder(const std::string& hostDir);  // guest -> host
+void SyncSharedFolder(const std::string& hostDir);  // two-way: push then pull
+
+// ---- Game boost / free RAM (kill background, trim cache, performance governor) ----
+void FreeRam();
 
 // ---- Multi-instance manager ----
 std::vector<InstanceInfo> ListInstances();

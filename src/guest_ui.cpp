@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <utility>
 
@@ -323,6 +324,45 @@ std::string FindHomeComponent(AdbBridge* adb) {
   return std::string();
 }
 
+// Syncs the guest timezone (persist.sys.timezone) with the Windows host timezone.
+// Best-effort: maps common Windows timezone keys to IANA; if unknown, logs and skips.
+void SyncGuestTimezone(AdbBridge* adb) {
+  if (!adb) return;
+  TIME_ZONE_INFORMATION tz{};
+  const DWORD r = GetTimeZoneInformation(&tz);
+  std::wstring key = (r == TIME_ZONE_ID_DAYLIGHT) ? tz.DaylightName : tz.StandardName;
+  // Some Windows builds append a trailing NUL; trim.
+  std::string name;
+  for (wchar_t c : key) { if (c == 0) break; name.push_back(static_cast<char>(c)); }
+  // Trim trailing spaces.
+  while (!name.empty() && name.back() == ' ') name.pop_back();
+
+  static const std::map<std::string, std::string> kMap = {
+      {"Pacific Standard Time", "America/Los_Angeles"},
+      {"Mountain Standard Time", "America/Denver"},
+      {"Central Standard Time", "America/Chicago"},
+      {"Eastern Standard Time", "America/New_York"},
+      {"GMT Standard Time", "Europe/London"},
+      {"Central European Standard Time", "Europe/Berlin"},
+      {"India Standard Time", "Asia/Kolkata"},
+      {"China Standard Time", "Asia/Shanghai"},
+      {"Japan Standard Time", "Asia/Tokyo"},
+      {"Korea Standard Time", "Asia/Seoul"},
+      {"Australia Eastern Standard Time", "Australia/Sydney"},
+  };
+  auto it = kMap.find(name);
+  if (it == kMap.end()) {
+    EmitLog("timezone sync: unmapped host zone '" + name + "', guest tz unchanged");
+    return;
+  }
+  const std::string iana = it->second;
+  std::string out;
+  adb->Run({"shell", "setprop", "persist.sys.timezone", iana}, &out, 5000);
+  adb->Run({"shell", "settings", "put", "system", "time_zone", iana}, &out, 5000);
+  adb->Run({"shell", "am", "broadcast", "-a", "android.intent.action.TIMEZONE_CHANGED"}, &out, 5000);
+  EmitLog("timezone synced: host '" + name + "' -> guest " + iana);
+}
+
 // ---------------------------------------------------------------------------
 // Background jobs
 // ---------------------------------------------------------------------------
@@ -390,7 +430,7 @@ void EnsureLauncherJob(AdbBridge* adb, const std::string& apkPath) {
       return;
     }
     std::string installOut;
-    const int ic = adb->Run({"install", "-r", apkPath}, &installOut, kInstallTimeoutMs);
+    const int ic = adb->Run({"install", "-r", "-d", apkPath}, &installOut, kInstallTimeoutMs);
     if (installOut.find("Success") == std::string::npos) {
       EmitLog("install failed (exit " + std::to_string(ic) + "): " + Trim(installOut));
       return;
@@ -443,6 +483,7 @@ void EnsureLauncherJob(AdbBridge* adb, const std::string& apkPath) {
   adb->Run({"shell", "pm", "disable-user", "--user", "0", "com.android.launcher3"},
            &launcherOut, kQuickAdbTimeoutMs);
   adb->Run({"shell", "am", "force-stop", "com.android.launcher3"}, nullptr, kQuickAdbTimeoutMs);
+  SyncGuestTimezone(adb);
   adb->Run({"shell", "input", "keyevent", "KEYCODE_HOME"}, nullptr, kQuickAdbTimeoutMs);
 }
 
