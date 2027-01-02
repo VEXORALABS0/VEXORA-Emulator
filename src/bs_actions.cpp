@@ -771,6 +771,124 @@ void FreeRam() {
   });
 }
 
+// ---- Root on/off -----------------------------------------------------------
+
+void SetRootEnabled(bool enabled) {
+  AdbBridge* adb = RequireAdb();
+  if (!adb) return;
+  adb->EnqueueJob([adb, enabled]() {
+    std::string out;
+    if (enabled) {
+      const int code = adb->Run({"root"}, &out, 8000);
+      PostLog(FormatString("root: adb root (exit %d): %s", code, Trim(out).c_str()));
+      PostToast(code == 0 ? "Root enabled (adb root)" : "Root enable failed", code == 0 ? 1 : 3);
+    } else {
+      const int code = adb->Run({"unroot"}, &out, 8000);
+      PostLog(FormatString("root: adb unroot (exit %d): %s", code, Trim(out).c_str()));
+      PostToast(code == 0 ? "Root disabled (adb unroot)" : "Root disable failed", code == 0 ? 1 : 3);
+    }
+  });
+}
+
+bool IsRootEnabled() {
+  AdbBridge* adb = RequireAdb();
+  if (!adb) return false;
+  std::string out;
+  const int code = adb->Run({"shell", "id"}, &out, 5000);
+  return code == 0 && out.find("uid=0") != std::string::npos;
+}
+
+// ---- XAPK / split-APK install --------------------------------------------
+
+void InstallXapk(const std::string& path) {
+  if (path.empty() || !FileExists(path)) {
+    PostLog("xapk: file not found: " + path);
+    PostToast("XAPK file not found", 3);
+    return;
+  }
+  AdbBridge* adb = RequireAdb();
+  if (!adb) return;
+  const std::string tmpDir = JoinPath(GetEnvA("TEMP").empty() ? std::string("C:\\Temp") : GetEnvA("TEMP"),
+                                      "vexora_xapk");
+  RemoveDirRecursiveW(Widen(tmpDir));
+  EnsureDir(tmpDir);
+
+  // Extract via PowerShell Expand-Archive.
+  const std::wstring psCmd = L"powershell -NoProfile -Command \"Expand-Archive -LiteralPath '" +
+                             Widen(path) + L"' -DestinationPath '" + Widen(tmpDir) + L"' -Force\"";
+  const ProcResult ext = RunProcess(psCmd, "", 120000);
+  if (!ext.launched || ext.exitCode != 0) {
+    PostLog("xapk: extract failed: " + Trim(ext.err));
+    PostToast("XAPK extract failed", 3);
+    return;
+  }
+
+  // Collect split APKs + OBB dir.
+  std::vector<std::string> apks;
+  std::string obbSrc;
+  WIN32_FIND_DATAW fd{};
+  HANDLE h = FindFirstFileW(Widen(JoinPath(tmpDir, "*.apk")).c_str(), &fd);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      apks.push_back(JoinPath(tmpDir, Narrow(fd.cFileName)));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+  }
+  // Also search one level deep for split apks.
+  WIN32_FIND_DATAW dd{};
+  HANDLE hd = FindFirstFileW(Widen(JoinPath(tmpDir, "*")).c_str(), &dd);
+  if (hd != INVALID_HANDLE_VALUE) {
+    do {
+      if (!(dd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+      const std::string name = Narrow(dd.cFileName);
+      if (name == "." || name == "..") continue;
+      const std::string sub = JoinPath(tmpDir, name);
+      WIN32_FIND_DATAW fd2{};
+      HANDLE h2 = FindFirstFileW(Widen(JoinPath(sub, "*.apk")).c_str(), &fd2);
+      if (h2 != INVALID_HANDLE_VALUE) {
+        do {
+          apks.push_back(JoinPath(sub, Narrow(fd2.cFileName)));
+        } while (FindNextFileW(h2, &fd2));
+        FindClose(h2);
+      }
+      // OBB folder?
+      if (LowerAscii(name) == "android" || LowerAscii(name) == "obb") {
+        obbSrc = sub;
+      }
+      // deeper: Android/obb/<pkg>
+      const std::string obbCandidate = JoinPath(JoinPath(sub, "obb"), "");
+      if (DirExists(obbCandidate)) obbSrc = obbCandidate;
+    } while (FindNextFileW(hd, &dd));
+    FindClose(hd);
+  }
+
+  if (apks.empty()) {
+    PostLog("xapk: no APKs found in bundle");
+    PostToast("No APKs in XAPK", 3);
+    return;
+  }
+
+  adb->EnqueueJob([adb, apks, obbSrc, tmpDir]() {
+    // Build install-multiple command.
+    std::vector<std::string> args = {"install-multiple", "-r"};
+    for (const std::string& a : apks) args.push_back(a);
+    std::string out;
+    const int code = adb->Run(args, &out, 300000);
+    const bool ok = (code == 0);
+    PostLog(FormatString("xapk: install-multiple (exit %d): %s", code, Trim(out).c_str()));
+    PostToast(ok ? "XAPK installed" : "XAPK install failed", ok ? 1 : 3);
+
+    // Push OBB if present.
+    if (!obbSrc.empty() && DirExists(obbSrc)) {
+      std::string o;
+      adb->Run({"push", obbSrc + "/.", "/sdcard/Android/obb/"}, &o, 300000);
+      PostLog("xapk: OBB pushed from " + obbSrc);
+    }
+    // Cleanup temp.
+    RemoveDirRecursiveW(Widen(tmpDir));
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Multi-instance manager
 // ---------------------------------------------------------------------------

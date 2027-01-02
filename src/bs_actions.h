@@ -54,6 +54,13 @@ void SyncSharedFolder(const std::string& hostDir);  // two-way: push then pull
 // ---- Game boost / free RAM (kill background, trim cache, performance governor) ----
 void FreeRam();
 
+// ---- Root on/off (adb root / unroot + su availability) ----
+void SetRootEnabled(bool enabled);
+bool IsRootEnabled();
+
+// ---- XAPK / split-APK install (extract in %TEMP%, install-multiple, push OBB) ----
+void InstallXapk(const std::string& path);
+
 // ---- Multi-instance manager ----
 std::vector<InstanceInfo> ListInstances();
 bool StartInstance(const std::string& avdName, std::string& err);  // spawns emulator on 5556+

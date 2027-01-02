@@ -30,8 +30,8 @@ constexpr float kTopBarH = 34.0f;
 constexpr float kRailW = 52.0f;
 constexpr float kTopBtn = 32.0f;  // right-side top bar button box
 
-// Right rail: 14 top tools, 4 bottom pinned buttons (34px on a 36px pitch, 4px bottom pad).
-constexpr int kRailTopCount = 14;
+// Right rail: 15 top tools (added Game Boost / Free RAM), 4 bottom pinned buttons.
+constexpr int kRailTopCount = 15;
 constexpr int kRailBottomCount = 4;
 constexpr float kRailTopPad = 6.0f;
 constexpr float kRailGroupGap = 6.0f;
@@ -1139,6 +1139,12 @@ void DrawSidebar(App& app) {
     anyRailClick = true;
     app.RotateScreen();
   }
+  // 14 game boost / free RAM (kill background, trim cache, performance governor)
+  if (RailButton(dl, x, w, railY(14), railBtn, "##boost", theme::Icon::Bolt, false,
+                 "Game Boost / Free RAM (kill background, trim cache, perf governor)", running)) {
+    anyRailClick = true;
+    bs::FreeRam();
+  }
 
   // ---- Bottom pinned group (34px, 36px pitch, 4px bottom pad): Gear, Back, Home, Recents.
   if (RailButton(dl, x, w, bottomY(0), kRailBottomBtn, "##setting", theme::Icon::Gear,
@@ -1539,11 +1545,12 @@ void DrawSettingsModal(App& app) {
         y += rowH + 4.0f;
       };
 
-      auto ToggleRow = [&](float& y, const char* id, const char* label, bool* value) {
+      auto ToggleRow = [&](float& y, const char* id, const char* label, bool* value) -> bool {
         ImVec2 ls = fontUi->CalcTextSizeA(13.0f, FLT_MAX, 0.0f, label);
         dl->AddText(fontUi, 13.0f, ImVec2(paneX, y + (22.0f - ls.y) * 0.5f), kSetLabel, label);
-        GraphiteToggle(id, ImVec2(paneX + paneW - 36.0f, y + 2.0f), value);
+        const bool clicked = GraphiteToggle(id, ImVec2(paneX + paneW - 36.0f, y + 2.0f), value);
         y += 34.0f;
+        return clicked;
       };
 
       if (app.settingsTab == 0) {
@@ -1719,6 +1726,13 @@ void DrawSettingsModal(App& app) {
         InfoRow(y, "GPU mode", app.config.gpuMode, kSetText);
         InfoRow(y, "Touch injection", touchMode.empty() ? "not started" : touchMode,
                 touchMode.empty() ? kSetFaint : kSetText);
+        InfoRow(y, "Root access", app.config.rootEnabled ? "enabled (adb root)" : "disabled (adb unroot)",
+                app.config.rootEnabled ? theme::kGreen : theme::kTextDim);
+        if (ToggleRow(y, "rooton", "Root access (adb root / unroot)", &d.rootEnabled)) {
+          if (app.emu.IsRunning()) bs::SetRootEnabled(d.rootEnabled);
+          app.PostToast(d.rootEnabled ? "Root enabled" : "Root disabled",
+                       d.rootEnabled ? 1 : 1);
+        }
       } else if (app.settingsTab == 5) {
         float y = paneTop;
         InfoRow(y, "Config", "config.json", kSetText);

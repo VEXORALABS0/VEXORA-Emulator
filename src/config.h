@@ -51,6 +51,7 @@ struct AppConfig {
   bool showFps = true;
   bool highFrameRate = false;
   bool quickBoot = true;     // "quickBoot": use the saved quick-boot snapshot when present
+  bool rootEnabled = true;   // "rootEnabled": adb root on boot, su available in guest
 
   static AppConfig Defaults();
   static bool Load(const std::string& path, AppConfig& out);

@@ -545,6 +545,13 @@ void App::LaunchEngine() {
     return;
   }
   PostToast("Starting " + config.avdName + " ...", 0);
+  // Apply root preference shortly after boot (adb root needs the device up).
+  if (config.rootEnabled) {
+    std::thread([this]() {
+      SleepMs(15000);
+      bs::SetRootEnabled(true);
+    }).detach();
+  }
 }
 
 void App::StopEngine() {
@@ -628,7 +635,7 @@ void App::InstallApkDialog() {
   OPENFILENAMEW ofn{};
   ofn.lStructSize = sizeof(ofn);
   ofn.hwndOwner = hwnd;
-  ofn.lpstrFilter = L"Android packages (*.apk)\0*.apk\0All files (*.*)\0*.*\0";
+  ofn.lpstrFilter = L"Android packages (*.apk;*.xapk;*.apks;*.zip)\0*.apk;*.xapk;*.apks;*.zip\0All files (*.*)\0*.*\0";
   ofn.lpstrFile = file;
   ofn.nMaxFile = MAX_PATH;
   ofn.lpstrTitle = L"Install APK into Vexora_VM";
@@ -641,6 +648,23 @@ void App::InstallApkFile(const std::string& apkPath) {
   if (apkPath.empty()) return;
   if (!emu.IsRunning()) {
     PostToast("Start the engine before installing an APK", 2);
+    return;
+  }
+  // XAPK / split-APK bundles: extract in %TEMP%, install-multiple, push OBB.
+  // lower-case copy for extension check
+  std::string lower = apkPath;
+  for (char& c : lower) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  auto endsWith = [](const std::string& s, const char* suf) {
+    const size_t n = strlen(suf);
+    if (s.size() < n) return false;
+    return s.compare(s.size() - n, n, suf) == 0;
+  };
+  const bool isBundle = endsWith(lower, ".xapk") || endsWith(lower, ".apks") ||
+                        endsWith(lower, ".zip");
+  if (isBundle) {
+    Log("installing bundle (xapk/apks/zip): " + apkPath);
+    PostToast("Installing bundle ...", 0);
+    bs::InstallXapk(apkPath);
     return;
   }
   Log("installing APK: " + apkPath);
