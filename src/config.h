@@ -44,6 +44,7 @@ struct AppConfig {
   std::string avdName = "Vexora_VM";
   std::string gpuMode = "angle_indirect";
   std::string keymapProfile = "default_fps";
+  int androidApi = 30;  // Android API level (28/29/30/31/32/33) for the system image
   int viewportCropRight = 0; // px of emulator chrome to clip on the right
   int viewportCropTop = 0;   // px of emulator chrome to clip on the top
   bool rootTouchInjection = true;

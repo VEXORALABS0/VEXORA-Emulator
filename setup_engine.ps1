@@ -1,7 +1,8 @@
 param(
     [switch]$SkipSdk,
     [switch]$SkipImGui,
-    [switch]$FactoryReset
+    [switch]$FactoryReset,
+    [int]$ApiLevel = 30
 )
 
 # VEXORA-Emulator - Android SDK engine bootstrap (Windows PowerShell 5.1 compatible)
@@ -22,8 +23,8 @@ $Engine = Join-Path $Root 'engine'
 $TempDir = [System.IO.Path]::GetTempPath().TrimEnd('\')
 $CmdUrl = 'https://dl.google.com/android/repository/commandlinetools-win-17093898_latest.zip'
 $ImguiUrl = 'https://github.com/ocornut/imgui/archive/refs/tags/v1.91.9b.zip'
-$SysImagePackage = 'system-images;android-28;default;x86_64'
-$SysImageDir = Join-Path $Engine 'system-images\android-28\default\x86_64'
+$SysImagePackage = "system-images;android-$ApiLevel;default;x86_64"
+$SysImageDir = Join-Path $Engine "system-images\android-$ApiLevel\default\x86_64"
 $SdkManager = Join-Path $Engine 'cmdline-tools\latest\bin\sdkmanager.bat'
 $AvdManager = Join-Path $Engine 'cmdline-tools\latest\bin\avdmanager.bat'
 $ImguiDir = Join-Path $Root 'third_party\imgui'
@@ -160,7 +161,7 @@ function Get-AvdHome {
 function Disable-VendorForceEncrypt {
     param([string]$ImagePath)
 
-    # The android-28 emulator /vendor/etc/fstab.ranchu forces full-disk
+    # The android-$ApiLevel emulator /vendor/etc/fstab.ranchu forces full-disk
     # encryption with its key footer on /dev/block/vdd (encryptionkey.img).
     # An interrupted first-boot encryption leaves CRYPT_INCONSISTENT_STATE in
     # that footer, so vold drops to CryptKeeper ("Encryption unsuccessful") on
@@ -266,7 +267,7 @@ try {
         if ((Test-Path -LiteralPath $adbExe) -and (Test-Path -LiteralPath $emuExe) -and $haveSysImg) {
             Write-Host '[step 2] platform-tools, emulator and system image already installed'
         } else {
-            Write-Host '[step 2] installing platform-tools, emulator, system-images;android-28;default;x86_64'
+            Write-Host "[step 2] installing platform-tools, emulator, $SysImagePackage"
             Invoke-Tool -Exe $SdkManager -Arguments @("--sdk_root=$Engine", 'platform-tools', 'emulator', $SysImagePackage) -StdinText $yText
         }
 

@@ -1722,7 +1722,7 @@ void DrawSettingsModal(App& app) {
         float y = paneTop;
         InfoRow(y, "Engine state", stateText, stateCol);
         InfoRow(y, "AVD name", app.config.avdName, kSetText);
-        InfoRow(y, "Android", "9 (AOSP) x86_64", kSetText);
+        InfoRow(y, "Android", FormatString("%d (AOSP) x86_64", app.config.androidApi), kSetText);
         InfoRow(y, "GPU mode", app.config.gpuMode, kSetText);
         InfoRow(y, "Touch injection", touchMode.empty() ? "not started" : touchMode,
                 touchMode.empty() ? kSetFaint : kSetText);
@@ -1733,6 +1733,23 @@ void DrawSettingsModal(App& app) {
           app.PostToast(d.rootEnabled ? "Root enabled" : "Root disabled",
                        d.rootEnabled ? 1 : 1);
         }
+        // System image API level: changing it requires re-running setup_engine.ps1
+        // with -ApiLevel N (downloads a new x86_64 image + recreates the AVD).
+        static const int kApis[6] = {28, 29, 30, 31, 32, 33};
+        static const char* kApiLabels[6] = {"28 (Android 9)", "29 (Android 10)", "30 (Android 11)",
+                                          "31 (Android 12)", "32 (Android 12L)", "33 (Android 13)"};
+        int apiIdx = 0;
+        for (int i = 0; i < 6; ++i) if (kApis[i] == app.config.androidApi) apiIdx = i;
+        dl->AddText(fontUi, 13.0f, ImVec2(paneX, y + 4.0f), kSetLabel, "System image API level");
+        ImGui::SetCursorScreenPos(ImVec2(paneX + labelW, y + 4.0f));
+        ImGui::PushID(760);
+        if (ImGui::Combo("##api", &apiIdx, kApiLabels, 6)) {
+          app.config.androidApi = kApis[apiIdx];
+          app.PostToast(FormatString("OS set to Android %d - re-run setup_engine.ps1 -ApiLevel %d",
+                                    app.config.androidApi, app.config.androidApi), 2);
+        }
+        ImGui::PopID();
+        y += 46.0f;
       } else if (app.settingsTab == 5) {
         float y = paneTop;
         InfoRow(y, "Config", "config.json", kSetText);
