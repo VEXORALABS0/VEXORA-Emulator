@@ -576,8 +576,14 @@ void TouchInjector::Start(const std::string& adbPath, const std::string& serial,
   // 1. Optional root + wait-for-device.
   if (adbOk && tryRoot) {
     ProcResult rr = RunProcess(BuildAdbCmd(adbPath, serial, {"root"}), {}, 8000);
-    if (AdbUnavailable(rr)) {
-      adbOk = false;
+    // Non-root images (google_apis_playstore user builds) reject `adb root` with
+    // "adbd cannot run as root in production builds". Don't stall or kill adb:
+    // keep adbOk true and fall through to the fast `adb shell input` path.
+    const bool rootOk = rr.launched && rr.exitCode == 0 &&
+                       LowerAscii(rr.out + rr.err).find("cannot run as root") == std::string::npos;
+    if (!rootOk) {
+      // Not a fatal error on user builds; adb shell still works.
+      SleepMs(200);
     } else {
       SleepMs(700);
       ProcResult rw = RunProcess(BuildAdbCmd(adbPath, serial, {"wait-for-device"}), {}, 15000);

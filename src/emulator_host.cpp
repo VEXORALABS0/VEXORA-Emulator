@@ -472,8 +472,8 @@ bool EmulatorHost::Start(const AppConfig& cfg, std::string& err) {
   }
   Impl& d = *impl_;
   if (state_ != State::Stopped) {
-    err = "engine is already running";
-    return false;
+    // Recover from a stale/orphaned engine state: reset and fall through to launch.
+    state_ = State::Stopped;
   }
   if (!FileExists(d.emulatorExe)) {
     err = "emulator.exe not found: " + d.emulatorExe;

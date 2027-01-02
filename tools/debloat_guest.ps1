@@ -64,7 +64,13 @@ $Protected = @(
     'com.android.storagemanager',
     'com.android.managedprovisioning',
     'com.android.provision',
-    'com.android.sdksetup'
+    'com.android.sdksetup',
+    'com.vexora.home',
+    'com.android.vending',
+    'com.google.android.gms',
+    'com.google.android.gsf',
+    'com.google.android.gm',
+    'com.android.chrome'
 )
 
 # Non-essential AOSP apps/services disabled on user 0 (safe to disable; nothing depends on them
@@ -111,7 +117,19 @@ $DebloatPackages = @(
     'com.android.pacprocessor',
     'com.android.vpndialogs',
     'com.android.onetimeinitializer',
-    'com.android.nfc'
+    'com.android.nfc',
+    # Google Play / apps bloat (keep Play Store, Play Services, GSF, Gmail, Chrome)
+    'com.google.android.youtube',
+    'com.google.android.apps.maps',
+    'com.google.android.calendar',
+    'com.google.android.contacts',
+    'com.google.android.deskclock',
+    'com.google.android.music',
+    'com.google.android.videos',
+    'com.google.android.talk',
+    'com.google.android.apps.photos',
+    'com.google.android.keep',
+    'com.google.android.apps.docs'
 )
 
 $AnimPackages = @('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale')

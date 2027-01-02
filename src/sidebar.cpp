@@ -202,26 +202,21 @@ void DrawTopBar(App& app) {
   dl->AddText(fontBold, 15.0f, ImVec2(36.0f, cy - brandSize.y * 0.5f - 0.5f), theme::kText,
               "VEXORA");
 
-  // ---- Left group: Home (center x=186) and Instances (center x=222), 34x34 hit boxes.
+  // ---- Left group: Back (keyevent 4), Home (keyevent 3), Recents (keyevent 187).
   const float leftBtn = 34.0f;
   const float leftBtnY = cy - leftBtn * 0.5f;
-  if (TopBarIconButton(dl, 186.0f - leftBtn * 0.5f, leftBtnY, leftBtn, leftBtn, "##t_home",
-                       theme::Icon::Home, 17.0f, "Home", app.activeAppTab == 0, false)) {
-    guest::LaunchHome();
+  if (TopBarIconButton(dl, 186.0f - leftBtn * 0.5f, leftBtnY, leftBtn, leftBtn, "##t_back",
+                       theme::Icon::Back, 17.0f, "Back", false, running)) {
+    app.SendKey(4);
+  }
+  if (TopBarIconButton(dl, 222.0f - leftBtn * 0.5f, leftBtnY, leftBtn, leftBtn, "##t_home",
+                       theme::Icon::Home, 17.0f, "Home", app.activeAppTab == 0, running)) {
+    app.SendKey(3);
     app.activeAppTab = 0;
   }
-  if (TopBarIconButton(dl, 222.0f - leftBtn * 0.5f, leftBtnY, leftBtn, leftBtn, "##t_inst",
-                       theme::Icon::Recents, 17.0f, "Multi-instance manager",
-                       app.railPanel == RailPanel::Instances, false)) {
-    if (app.showSettings) app.showSettings = false;
-    if (app.showLogs) app.showLogs = false;
-    if (app.railCollapsed) {
-      app.railCollapsed = false;
-      app.railPanel = RailPanel::Instances;
-    } else {
-      app.railPanel =
-          (app.railPanel == RailPanel::Instances) ? RailPanel::None : RailPanel::Instances;
-    }
+  if (TopBarIconButton(dl, 258.0f - leftBtn * 0.5f, leftBtnY, leftBtn, leftBtn, "##t_recents",
+                       theme::Icon::Recents, 17.0f, "Recents", false, running)) {
+    app.SendKey(187);
   }
 
   // ---- Right group: 32x32 buttons anchored to the right edge.
